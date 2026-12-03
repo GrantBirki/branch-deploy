@@ -37,6 +37,7 @@ export interface IssueCommandAnalysis {
     readonly unlock: boolean
   }
   readonly naked: NakedCommandAnalysis
+  readonly unlockTarget: string | null
   readonly operation:
     | 'deploy'
     | 'help'
@@ -134,12 +135,22 @@ export function analyzeIssueCommand(
           ? 'deployment'
           : 'none'
 
+  // An unlock reason is free text. Only the target may select the global lock.
+  const unlockTarget =
+    dispatch === 'unlock'
+      ? body
+          .slice(config.unlockTrigger.length)
+          .replace(/\s--reason(?=\s|$).*/su, '')
+          .trim()
+      : null
+
   return {
     dispatch,
+    unlockTarget,
     hasLockInfoFlag,
     matches,
     naked: analyzeNakedCommand(
-      body,
+      unlockTarget === null ? body : `${config.unlockTrigger} ${unlockTarget}`,
       config.paramSeparator,
       [
         config.trigger,

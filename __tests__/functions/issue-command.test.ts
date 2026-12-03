@@ -89,6 +89,16 @@ test('normalizes legacy naked-command modifiers and parameters', () => {
   })
 })
 
+test('only the unlock target counts for the explicit environment check', () => {
+  const result = analyzeIssueCommand('/release --reason follow up\n--global', {
+    ...config,
+    unlockTrigger: '/release'
+  })
+  assert.strictEqual(result.unlockTarget, '')
+  assert.strictEqual(result.naked.isNaked, true)
+  assert.strictEqual(result.naked.globalBypass, false)
+})
+
 test('preserves global substring bypass and empty-global behavior', () => {
   assert.strictEqual(
     analyzeIssueCommand('.lock --globalish', config).naked.globalBypass,

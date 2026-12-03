@@ -18,6 +18,7 @@ import type {
   ActionInputs,
   BranchDeployContext,
   BranchDeployOctokit,
+  LockEnvironmentResult,
   Operation,
   OperationOutcome
 } from '../types.ts'
@@ -217,15 +218,19 @@ async function acquireDirectLock(
 
 async function releaseDirectLock(
   request: DirectOperationRequest,
-  environment: string
+  target: Extract<LockEnvironmentResult, {environment: string}>
 ): Promise<OperationOutcome> {
+  const {environment} = target
   const {context, octokit, operation, reactionId} = request
   core.debug('running unlock command logic')
   const unlocked = await unlock({
     octokit,
     context,
     reactionId,
-    target: {type: 'context'},
+    target:
+      target.global === true
+        ? {type: 'global'}
+        : {type: 'environment', environment},
     mode: 'interactive'
   })
   saveActionState('bypass', 'true')
@@ -271,7 +276,7 @@ export async function runDirectOperation(
       environment: request.environment,
       body,
       trigger: inputs.lock_trigger,
-      alternateTrigger: inputs.unlock_trigger,
+      unlockTarget: command.unlockTarget,
       context,
       octokit,
       reactionId
@@ -297,7 +302,7 @@ export async function runDirectOperation(
     if (command.dispatch === 'lock') {
       return await acquireDirectLock(request, target.environment, progress)
     }
-    return await releaseDirectLock(request, target.environment)
+    return await releaseDirectLock(request, target)
   } catch (error) {
     saveActionState('bypass', 'true')
     return {

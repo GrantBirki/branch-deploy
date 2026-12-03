@@ -47,6 +47,8 @@ installModuleMock(
   {actionStatus: actionStatusMock}
 )
 
+const {analyzeIssueCommand} =
+  await import('../../src/functions/issue-command.ts')
 const {environmentTargets} =
   await import('../../src/functions/environment-targets.ts')
 
@@ -103,14 +105,13 @@ const deploymentRequestDefaults = {
 } satisfies Omit<DeploymentEnvironmentRequest, 'body'>
 
 const lockRequestDefaults = {
-  alternateTrigger: '.unlock',
   context,
   environment,
   mode: 'lock',
   octokit,
   reactionId: 123,
   trigger: '.lock'
-} satisfies Omit<LockEnvironmentRequest, 'body'>
+} satisfies Omit<LockEnvironmentRequest, 'body' | 'unlockTarget'>
 
 function deploymentRequest(
   requestBody: string,
@@ -120,7 +121,17 @@ function deploymentRequest(
 }
 
 function lockRequest(requestBody: string): LockEnvironmentRequest {
-  return {...lockRequestDefaults, body: requestBody}
+  const {unlockTarget} = analyzeIssueCommand(requestBody, {
+    globalFlag: '--global',
+    helpTrigger: '.help',
+    lockInfoAlias: '.wcid',
+    lockTrigger: '.lock',
+    noopTrigger: '.noop',
+    paramSeparator: '|',
+    trigger: '.deploy',
+    unlockTrigger: '.unlock'
+  })
+  return {...lockRequestDefaults, body: requestBody, unlockTarget}
 }
 
 test('checks the comment body and does not find an explicit environment target', async () => {
