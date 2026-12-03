@@ -267,6 +267,7 @@ const stackSnapshot: PrStackSnapshot = {
   ]
 }
 let selectedSha = mock_sha
+let headRepositoryId = 1
 let liveRefSha: string | null = null
 let lateLiveRefSha: string | null = null
 let pullRefReads = 0
@@ -389,7 +390,10 @@ function setLockResult(result: Awaited<ReturnType<LockModule['lock']>>): void {
 function setPrechecksResult(
   result: Awaited<ReturnType<PrechecksModule['prechecks']>>
 ): void {
-  if (result.status) selectedSha = result.sha
+  if (result.status) {
+    selectedSha = result.sha
+    headRepositoryId = result.isFork ? 2 : 1
+  }
   prechecksMock.mock.mockImplementation(() => Promise.resolve(result))
 }
 
@@ -475,6 +479,7 @@ function assertOperationResult(expected: ExpectedOperationResult): void {
 beforeEach(() => {
   commitLogin = 'monalisa'
   selectedSha = mock_sha
+  headRepositoryId = 1
   liveRefSha = null
   lateLiveRefSha = null
   pullRefReads = 0
@@ -575,8 +580,9 @@ beforeEach(() => {
     } else if (options.url.endsWith('/pulls/{pull_number}')) {
       pullRefReads += 1
       data = {
-        base: {ref: 'main'},
+        base: {ref: 'main', repo: {id: 1}},
         head: {
+          repo: {id: headRepositoryId},
           ref: 'test-ref',
           sha:
             pullRefReads > 1 && lateLiveRefSha !== null
