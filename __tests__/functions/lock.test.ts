@@ -298,8 +298,6 @@ const inputEnvironment = {
   GITHUB_SERVER_URL: 'https://github.example',
   INPUT_ENVIRONMENT: 'production',
   INPUT_GLOBAL_LOCK_FLAG: '--global',
-  INPUT_LOCK_INFO_ALIAS: '.wcid',
-  INPUT_LOCK_TRIGGER: '.lock',
   INPUT_UNLOCK_TRIGGER: '.unlock'
 } as const
 const originalInputEnvironment = new Map(
@@ -1499,7 +1497,6 @@ test('Request detailsOnly on the lock file and gets lock file data successfully 
     await lock(
       lockRequest({
         context,
-        environment: null,
         mode: {postDeployStep: false, type: 'details'},
         octokit,
         sticky: null
@@ -1641,7 +1638,6 @@ test('Request detailsOnly on the lock file and gets lock file data successfully 
     await lock(
       lockRequest({
         context,
-        environment: null,
         mode: {postDeployStep: false, type: 'details'},
         octokit,
         sticky: null
@@ -2178,28 +2174,16 @@ test('successfully obtains a deployment lock (sticky and global) by creating the
   )
 })
 
-test('successfully obtains a deployment lock (sticky and global) by creating the branch and lock file with a --reason', async () => {
+test('keeps the global flag in the reason for an environment lock', async () => {
   context = contextFor('.lock --reason because something is broken --global')
   assert.deepStrictEqual(
-    await lock(lockRequest({context, environment: null, sticky: true})),
-    {...createdLock, environment: null, global: true}
+    await lock(lockRequest({context, sticky: true})),
+    createdLock
   )
-  assertCalledWith(debugMock, `detected lock env: null`)
-  assertCalledWith(debugMock, `detected lock global: true`)
+  assertCalledWith(debugMock, 'reason: because something is broken --global')
   assertCalledWith(
     debugMock,
-    `constructed lock branch name: global-branch-deploy-lock`
-  )
-  assertCalledWith(debugMock, 'reason: because something is broken')
-  assertCalledWith(
-    infoMock,
-    `🌎 this is a request for a ${COLORS.highlight}global${COLORS.reset} deployment lock`
-  )
-  assertCalledWith(infoMock, '✅ deployment lock obtained')
-  assertCalledWith(infoMock, `🍯 deployment lock is ${COLORS.highlight}sticky`)
-  assertCalledWith(
-    infoMock,
-    `🔒 created lock branch: ${COLORS.highlight}global-branch-deploy-lock`
+    'constructed lock branch name: production-branch-deploy-lock'
   )
 })
 
@@ -2235,7 +2219,9 @@ test('successfully obtains a deployment lock (sticky) by creating the branch and
     '.lock development  --reason because something is broken badly  '
   )
   assert.deepStrictEqual(
-    await lock(lockRequest({context, environment: null, sticky: true})),
+    await lock(
+      lockRequest({context, environment: 'development', sticky: true})
+    ),
     {...createdLock, environment: 'development'}
   )
   assertCalledWith(debugMock, `detected lock env: development`)
@@ -2253,10 +2239,10 @@ test('successfully obtains a deployment lock (sticky) by creating the branch and
   )
 })
 
-test('successfully obtains a deployment lock (sticky) by creating the branch and lock file with a --reason and assuming a null environment to start (but it is production)', async () => {
+test('creates a sticky lock with a reason for the default environment', async () => {
   context = contextFor('.lock --reason because something is broken')
   assert.deepStrictEqual(
-    await lock(lockRequest({context, environment: null, sticky: true})),
+    await lock(lockRequest({context, sticky: true})),
     createdLock
   )
   assertCalledWith(debugMock, `detected lock env: ${environment}`)
