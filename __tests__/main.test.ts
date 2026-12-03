@@ -2345,17 +2345,17 @@ for (const [body, flag] of [
   })
 }
 
-for (const [body, environment] of [
-  ['.lock small --reason check all', 'small'],
-  ['.wcid small', 'small'],
-  ['.lock all', null],
-  ['.lock --info all', null]
+for (const [body, environment, mode] of [
+  ['.lock small --reason check all --dry-run', 'small', 'acquire'],
+  ['.wcid small', 'small', 'details'],
+  ['.lock all', null, 'acquire'],
+  ['.lock --info all', null, 'details']
 ] as const) {
   test(`only an exact global flag selects the global lock for ${body}`, async () => {
     setEnv('INPUT_GLOBAL_LOCK_FLAG', 'all')
     setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,small')
     setLockResult({
-      status: null,
+      status: mode === 'acquire' ? true : null,
       lockData: null,
       environment,
       global: environment === null,
@@ -2363,10 +2363,9 @@ for (const [body, environment] of [
     })
     setCommentBody(body)
     assert.strictEqual(await run(), 'safe-exit')
-    assert.strictEqual(
-      lockMock.mock.calls[0]?.arguments[0].environment,
-      environment
-    )
+    const request = lockMock.mock.calls[0]?.arguments[0]
+    assert.strictEqual(request?.environment, environment)
+    assert.strictEqual(request?.mode.type, mode)
   })
 }
 

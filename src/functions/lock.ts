@@ -5,7 +5,7 @@ import {checkLockFile, InvalidLockFileError} from './check-lock-file.ts'
 import {actionStatus} from './action-status.ts'
 import {constructValidBranchName} from './valid-branch-name.ts'
 import {timeDiff} from './time-diff.ts'
-import {LOCK_METADATA} from './lock-metadata.ts'
+import {LOCK_METADATA, LOCK_REASON} from './lock-metadata.ts'
 import {COLORS} from './colors.ts'
 import {API_HEADERS} from './api-headers.ts'
 import {formatLockComment} from './format-lock-comment.ts'
@@ -13,7 +13,6 @@ import {getActionInput, saveActionState, setActionOutput} from '../action-io.ts'
 import {
   issueCommentContext,
   legacyApiError,
-  legacyArrayElement,
   legacyStrictTrue,
   legacyTruthy
 } from '../trust-boundaries.ts'
@@ -398,24 +397,9 @@ function findReason(
     return 'deployment'
   }
 
-  const body = issueCommentContext(context).payload.comment.body.trim()
-
-  // Check if --reason was provided
-  if (!body.includes('--reason')) {
-    // If no reason was provided, return null
-    return null
-  }
-
-  // Find the --reason flag in the body
-  const reasonRaw = body.split('--reason')[1]
-
-  // Remove whitespace
-  const reason = legacyArrayElement(reasonRaw).trim()
-
-  // If the reason is empty, return null
-  if (reason === '') {
-    return null
-  }
+  const body = issueCommentContext(context).payload.comment.body
+  const reason = body.match(LOCK_REASON)?.[1]?.trim()
+  if (reason === undefined || reason === '') return null
 
   // Return the reason for the lock request
   core.debug(`reason: ${reason}`)

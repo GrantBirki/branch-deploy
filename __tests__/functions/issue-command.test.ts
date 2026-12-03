@@ -99,6 +99,29 @@ test('only the unlock target counts for the explicit environment check', () => {
   assert.strictEqual(result.naked.globalBypass, false)
 })
 
+test('a custom unlock trigger is not an environment or a set of flags', () => {
+  const custom = {...config, unlockTrigger: '/release --delete'}
+  assert.ok(analyzeIssueCommand('/release --delete', custom).naked.isNaked)
+  assert.equal(
+    analyzeIssueCommand('/release --delete staging', custom).lockTarget,
+    'staging'
+  )
+  assert.equal(
+    analyzeIssueCommand('/release --delete --global', custom).lockTarget,
+    null
+  )
+})
+
+test('uses the full lock info alias when it starts with the lock trigger', () => {
+  const result = analyzeIssueCommand('.lock status --global', {
+    ...config,
+    lockInfoAlias: '.lock status'
+  })
+  assert.strictEqual(result.operation, 'lock_info')
+  assert.strictEqual(result.dispatch, 'lock_info')
+  assert.strictEqual(result.lockTarget, null)
+})
+
 test('lock details preserve the target and still require an explicit environment when configured', () => {
   assert.strictEqual(
     analyzeIssueCommand('.wcid north  east', config).lockTarget,

@@ -1,4 +1,4 @@
-import {LOCK_METADATA} from './lock-metadata.ts'
+import {LOCK_METADATA, LOCK_REASON} from './lock-metadata.ts'
 import {triggerCheck} from './trigger-check.ts'
 
 export interface IssueCommandConfig {
@@ -59,13 +59,9 @@ export interface IssueCommandAnalysis {
 export function analyzeNakedCommand(
   body: string,
   paramSeparator: string,
-  triggers: readonly string[],
-  globalBypass = false
+  triggers: readonly string[]
 ): NakedCommandAnalysis {
   let normalized = body.trim()
-  if (globalBypass) {
-    return {body: normalized, globalBypass: true, isNaked: false, params: ''}
-  }
 
   for (const flag of LOCK_METADATA.lockInfoFlags) {
     normalized = normalized.replace(flag, '').trim()
@@ -101,9 +97,22 @@ export function analyzeIssueCommand(
     help: triggerCheck(body, config.helpTrigger),
     lockInfoAlias: triggerCheck(body, config.lockInfoAlias)
   }
+  const lockTrigger = matches.lockInfoAlias
+    ? config.lockInfoAlias
+    : matches.lock
+      ? config.lockTrigger
+      : matches.unlock
+        ? config.unlockTrigger
+        : null
+  const lockArgs =
+    lockTrigger === null
+      ? ''
+      : body.slice(lockTrigger.length).replace(LOCK_REASON, '')
   const hasLockInfoFlag = LOCK_METADATA.lockInfoFlags.some(flag =>
-    body.includes(flag)
+    lockArgs.includes(flag)
   )
+  const lockOperation =
+    matches.lockInfoAlias || hasLockInfoFlag ? 'lock_info' : 'lock'
 
   let operation: IssueCommandAnalysis['operation'] = 'none'
   let outputType: IssueCommandAnalysis['outputType'] = null
@@ -111,7 +120,7 @@ export function analyzeIssueCommand(
     operation = matches.noop ? 'noop' : 'deploy'
     outputType = 'deploy'
   } else if (matches.lock) {
-    operation = hasLockInfoFlag ? 'lock_info' : 'lock'
+    operation = lockOperation
     outputType = 'lock'
   } else if (matches.unlock) {
     operation = 'unlock'
@@ -127,9 +136,7 @@ export function analyzeIssueCommand(
   const dispatch: IssueCommandAnalysis['dispatch'] = matches.help
     ? 'help'
     : matches.lock || matches.lockInfoAlias
-      ? hasLockInfoFlag || matches.lockInfoAlias
-        ? 'lock_info'
-        : 'lock'
+      ? lockOperation
       : matches.unlock
         ? 'unlock'
         : matches.deploy || matches.noop
@@ -137,25 +144,12 @@ export function analyzeIssueCommand(
           : 'none'
 
   let lockTarget: string | null = ''
-  if (
-    dispatch === 'lock' ||
-    dispatch === 'lock_info' ||
-    dispatch === 'unlock'
-  ) {
+  let naked: NakedCommandAnalysis
+  if (lockTrigger !== null && dispatch !== 'help') {
     if (config.globalFlag.trim() === '') {
       throw new Error('global_lock_flag cannot be blank')
     }
-    const trigger =
-      dispatch === 'unlock'
-        ? config.unlockTrigger
-        : matches.lock
-          ? config.lockTrigger
-          : config.lockInfoAlias
-    // The trigger and free-text reason can both contain the flag.
-    lockTarget = body
-      .slice(trigger.length)
-      .replace(/\s--reason(?=\s|$).*/su, '')
-      .trim()
+    lockTarget = lockArgs.trim()
     if (dispatch === 'lock_info') {
       lockTarget = lockTarget
         .split(/(\s+)/u)
@@ -166,8 +160,21 @@ export function analyzeIssueCommand(
         .join('')
         .trim()
     }
-    if (lockTarget === '') body = trigger
     if (lockTarget === config.globalFlag) lockTarget = null
+    naked = {
+      body: lockTrigger,
+      globalBypass: lockTarget === null,
+      isNaked: lockTarget === '',
+      params: ''
+    }
+  } else {
+    naked = analyzeNakedCommand(body, config.paramSeparator, [
+      config.trigger,
+      config.noopTrigger,
+      config.lockTrigger,
+      config.unlockTrigger,
+      config.lockInfoAlias
+    ])
   }
 
   return {
@@ -175,18 +182,7 @@ export function analyzeIssueCommand(
     lockTarget,
     hasLockInfoFlag,
     matches,
-    naked: analyzeNakedCommand(
-      body,
-      config.paramSeparator,
-      [
-        config.trigger,
-        config.noopTrigger,
-        config.lockTrigger,
-        config.unlockTrigger,
-        config.lockInfoAlias
-      ],
-      lockTarget === null
-    ),
+    naked,
     operation,
     outputType
   }
