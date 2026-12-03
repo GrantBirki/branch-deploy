@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {beforeEach, mock, test} from 'node:test'
 import {installModuleMock} from '../node-test-helpers.ts'
-import {createIssueCommentContext} from '../test-helpers.ts'
+import {createContext} from '../test-helpers.ts'
 import {unsafeInvalidValue} from '../unsafe-fixtures.ts'
 
 type ActionsCore = typeof import('../../src/actions-core.ts')
@@ -16,28 +16,55 @@ installModuleMock(mock, new URL('../../src/actions-core.ts', import.meta.url), {
 
 const {contextCheck} = await import('../../src/functions/context-check.ts')
 
-let context: Parameters<typeof contextCheck>[0]
+const payload = {
+  action: 'created',
+  issue: {number: 1, pull_request: {}},
+  sender: {id: 42},
+  comment: {user: {id: 42, login: 'octocat'}}
+}
+
 beforeEach(() => {
   warningMock.mock.resetCalls()
   saveStateMock.mock.resetCalls()
+})
 
-  context = createIssueCommentContext({
-    eventName: 'issue_comment',
-    payload: {
-      issue: {
-        number: 1,
-        pull_request: {}
-      }
-    }
+test('accepts a new PR comment from the requesting user', () => {
+  assert.strictEqual(contextCheck(createContext({payload})), true)
+  assert.strictEqual(saveStateMock.mock.callCount(), 0)
+})
+
+for (const [name, change] of [
+  ['an edit', {action: 'edited'}],
+  ['a deletion', {action: 'deleted'}],
+  ['a missing action', {action: ''}],
+  ['a different sender', {sender: {id: 17}}],
+  ['a missing sender', {sender: null}],
+  ['a missing comment', {comment: null}],
+  ['missing user IDs', {sender: {}, comment: {user: {login: 'octocat'}}}],
+  ['a missing author', {comment: {}}],
+  ['a different actor', {comment: {user: {id: 42, login: 'someone-else'}}}],
+  ...[0, -1, 1.5, '42', Number.MAX_SAFE_INTEGER + 1].map(
+    id =>
+      [
+        `invalid user ID ${String(id)}`,
+        {sender: {id}, comment: {user: {id, login: 'octocat'}}}
+      ] as const
+  )
+] as const) {
+  test(`ignores ${name} and skips post processing`, () => {
+    assert.strictEqual(
+      contextCheck(createContext({payload: {...payload, ...change}})),
+      false
+    )
+    assert.deepStrictEqual(
+      saveStateMock.mock.calls.map(call => call.arguments),
+      [['bypass', 'true']]
+    )
   })
-})
-
-test('checks the event context and finds that it is valid', () => {
-  assert.strictEqual(contextCheck(context), true)
-})
+}
 
 test('checks the event context and finds that it is invalid', () => {
-  context = createIssueCommentContext({
+  const context = createContext({
     eventName: 'push',
     payload: {issue: {number: 1, pull_request: {}}}
   })
@@ -49,6 +76,13 @@ test('checks the event context and finds that it is invalid', () => {
   assert.deepStrictEqual(
     saveStateMock.mock.calls.map(call => call.arguments),
     [['bypass', 'true']]
+  )
+})
+
+test('ignores a comment on an issue', () => {
+  assert.strictEqual(
+    contextCheck(createContext({payload: {...payload, issue: {number: 1}}})),
+    false
   )
 })
 
