@@ -380,7 +380,7 @@ async function changedRefOutcome(
   lease: DeploymentLockLease,
   deploymentType: OperationDeploymentType
 ): Promise<OperationOutcome | null> {
-  const {context, inputs, octokit, reactionId} = request
+  const {context, inputs, octokit} = request
   let unchanged: boolean
   if (ready.precheck.stack === undefined) {
     unchanged = await selectedRefMatches(octokit, context, {
@@ -402,7 +402,16 @@ async function changedRefOutcome(
     }
   }
   if (unchanged) return null
+  return reportChangedRef(request, ready, lease, deploymentType)
+}
 
+async function reportChangedRef(
+  request: DeploymentOperationRequest,
+  ready: ReadyDeployment,
+  lease: DeploymentLockLease,
+  deploymentType: OperationDeploymentType
+): Promise<OperationOutcome> {
+  const {context, octokit, reactionId} = request
   const message = dedent(`
     ### Deployment Ref Changed
 
@@ -782,14 +791,21 @@ async function continueDeployment(
   )
   if (confirmationFailure !== null) return confirmationFailure
 
-  if (precheck.recheckCi !== undefined) {
-    const {commitStatus, failure, checksChanged} = await precheck.recheckCi()
-    setActionOutput('commit_status', commitStatus)
-    if (failure !== undefined) {
+  if (request.inputs.deployment_confirmation) {
+    const ci = await precheck.recheckCi?.()
+    if (ci !== undefined) setActionOutput('commit_status', ci.commitStatus)
+    const authorization =
+      ci?.failure === undefined && (await precheck.recheckAuthorization?.())
+    if (authorization === 'ref_changed') {
+      return reportChangedRef(request, ready, lease, deploymentType)
+    }
+    if (authorization !== true) {
       const recovery =
-        checksChanged === true
-          ? 'The selected CI checks changed while we waited. Post a new deployment command and confirm the commit it shows.'
-          : 'Branch Deploy could not verify that all selected CI checks still pass. Check the workflow run for the reason before posting another deployment command.'
+        ci?.failure === undefined
+          ? 'Branch Deploy could not verify your permissions and required reviews. Check the pull request and post a new command.'
+          : ci.checksChanged === true
+            ? 'The selected CI checks changed while we waited. Post a new deployment command and confirm the commit it shows.'
+            : 'Branch Deploy could not verify that all selected CI checks still pass. Check the workflow run for the reason before posting another deployment command.'
       const message = dedent(`
         ### Deployment stopped after confirmation
 
@@ -798,15 +814,15 @@ async function continueDeployment(
         [View the workflow run](${logUrl}) for details.
       `)
       saveActionState('bypass', 'true')
-      await lease.cleanup('after the CI recheck stopped the deployment')
+      await lease.cleanup('after confirmation checks stopped the deployment')
       try {
         await actionStatus({context, octokit, reactionId, message})
       } catch (error) {
         core.warning(
-          `failed to report CI after confirmation: ${legacyApiError(error).message}`
+          `failed to report checks after confirmation: ${legacyApiError(error).message}`
         )
       }
-      core.setFailed(failure)
+      core.setFailed(ci?.failure ?? recovery)
       return terminal(request, {
         runResult: 'failure',
         decision: 'failure',

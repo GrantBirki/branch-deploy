@@ -2303,6 +2303,31 @@ const scenarios = [
       })
   },
   {
+    name: 'confirmation stops when approval is withdrawn',
+    run: () =>
+      withMockGitHub(
+        'confirmation stops when approval is withdrawn',
+        async context => {
+          const {state} = context
+          setTriggerComment(state, '.deploy')
+          state.confirmationReaction = () => {
+            state.reviewDecision = 'CHANGES_REQUESTED'
+            return '+1'
+          }
+          const result = await runMain(context, {
+            deployment_confirmation: 'true',
+            skip_ci: 'production'
+          })
+          assertExit(context, result, 1)
+          assertReason(context, result, 'prechecks_failed')
+          assertNoDeployment(context, result)
+          assert.equal(result.output['continue'], undefined)
+          assert.equal(state.branches.has(lockBranch('production')), false)
+          assertCommentIncludes(context, 'No deployment was started.')
+        }
+      )
+  },
+  {
     name: 'confirmation verifies selected checks and the head before announcing a deployment',
     run: async () => {
       for (const [change, expected, pagedChecks, optionalConclusion] of [
@@ -2670,7 +2695,7 @@ const scenarios = [
     }
   },
   {
-    name: 'confirmation checks the original fork commit, not the new head',
+    name: 'confirmation checks the pinned fork commit and stops if the head changes',
     run: async () => {
       const confirmed = ACCEPTANCE_SHAS.fork
       const newHead = ACCEPTANCE_SHAS.feature
@@ -2715,15 +2740,13 @@ const scenarios = [
               routeVariables(context, 'POST', '/graphql', 1)['commitId'],
               `C_${confirmed}`
             )
-            if (originalStatus === 'FAILURE') {
-              assertExit(context, result, 1)
-              assertReason(context, result, 'prechecks_failed')
-              assertNoDeployment(context, result)
-            } else {
-              assertExit(context, result, 0)
-              assertReason(context, result, 'deployment_ready')
-              assert.equal(requireDeployment(context).sha, confirmed)
-            }
+            assertExit(context, result, 1)
+            assertReason(
+              context,
+              result,
+              originalStatus === 'FAILURE' ? 'prechecks_failed' : 'ref_changed'
+            )
+            assertNoDeployment(context, result)
           }
         )
       }

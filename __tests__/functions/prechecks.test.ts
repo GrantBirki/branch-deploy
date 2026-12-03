@@ -508,6 +508,147 @@ async function prepareConfirmationCiRecheck() {
   return result.recheckCi
 }
 
+async function prepareAuthorizationRecheck() {
+  if (!data.inputs.enable_pr_stacks) {
+    mockCheckPages(
+      initialCheckPage(null, LAST_PAGE, {mergeStateStatus: 'BLOCKED'})
+    )
+  }
+  data.inputs.deployment_confirmation = true
+  const result = await prechecks(context, octokit, data)
+  assert.equal(result.status, true, result.message)
+  assert.ok(result.recheckAuthorization)
+  return result.recheckAuthorization
+}
+
+const confirmedPull = {
+  baseRefName: 'main',
+  headRefOid: 'abc123',
+  isDraft: false,
+  reviewDecision: 'APPROVED'
+}
+
+for (const [scenario, change, allowed] of [
+  ['the review still applies', {}, true],
+  ['reviews are optional', {reviewDecision: null}, true],
+  ['approval is dismissed', {reviewDecision: 'REVIEW_REQUIRED'}, false],
+  ['changes are requested', {reviewDecision: 'CHANGES_REQUESTED'}, false],
+  ['review data is missing', {reviewDecision: undefined}, false],
+  ['the review decision is unknown', {reviewDecision: 'UNKNOWN'}, false],
+  ['the head changes', {headRefOid: 'def456'}, 'ref_changed'],
+  ['the base changes', {baseRefName: 'other'}, 'ref_changed'],
+  ['the PR becomes a draft', {isDraft: true}, false],
+  ['draft status is missing', {isDraft: undefined}, false]
+] as const) {
+  test('rechecks authorization when ' + scenario, async () => {
+    const recheck = await prepareAuthorizationRecheck()
+    graphQLOK.mock.mockImplementation(() =>
+      Promise.resolve({
+        repository: {pullRequest: {...confirmedPull, ...change}}
+      })
+    )
+    assert.equal(await recheck(), allowed)
+    assertCalledTimes(getCollabOK, 2)
+  })
+}
+
+test('confirmation stops if the requester loses repository permission', async () => {
+  const recheck = await prepareAuthorizationRecheck()
+  getCollabOK.mock.mockImplementation(() =>
+    Promise.resolve({status: 200, data: {permission: 'read'}})
+  )
+  assert.equal(await recheck(), false)
+  assertCalledTimes(graphQLOK, 1)
+})
+
+test('confirmation stops when GitHub cannot verify reviews', async () => {
+  const recheck = await prepareAuthorizationRecheck()
+  graphQLOK.mock.mockImplementation(() =>
+    Promise.reject(new Error('unavailable'))
+  )
+  assert.equal(await recheck(), false)
+})
+
+for (const [mode, allowed] of [
+  ['skip_ci', false],
+  ['skip_reviews', true],
+  ['noop', true],
+  ['admin', true],
+  ['former admin', false],
+  ['fork', false]
+] as const) {
+  test('keeps review policy on confirmation for ' + mode, async () => {
+    data.inputs.skipCi = mode === 'skip_ci' ? data.environment : ''
+    data.inputs.skipReviews =
+      mode === 'skip_reviews' || mode === 'fork' ? data.environment : ''
+    data.environmentObj.noop = mode === 'noop' || mode === 'fork'
+    if (mode === 'fork') {
+      getPullsOK.mock.mockImplementation(() =>
+        Promise.resolve({
+          status: 200,
+          data: {
+            head: {
+              ref: 'test-ref',
+              sha: 'abc123',
+              label: 'other:test-ref',
+              repo: {id: 2, fork: true, full_name: 'other/test'}
+            },
+            base: {ref: 'main', repo: {id: 1}}
+          }
+        })
+      )
+    }
+    isAdminMock.mock.mockImplementation(() =>
+      Promise.resolve(
+        mode === 'admin' || mode === 'former admin' || mode === 'fork'
+      )
+    )
+    const recheck = await prepareAuthorizationRecheck()
+    if (mode === 'former admin') {
+      isAdminMock.mock.mockImplementation(() => Promise.resolve(false))
+    }
+    graphQLOK.mock.mockImplementation(() =>
+      Promise.resolve({
+        repository: {
+          pullRequest: {
+            ...confirmedPull,
+            reviewDecision:
+              mode === 'admin' || mode === 'former admin'
+                ? 'CHANGES_REQUESTED'
+                : 'REVIEW_REQUIRED'
+          }
+        }
+      })
+    )
+    assert.equal(await recheck(), allowed)
+  })
+}
+
+test('confirmation checks reviews for lower PRs even when CI is skipped', async () => {
+  mockNativeStack()
+  data.inputs.skipCi = data.environment
+  const recheck = await prepareAuthorizationRecheck()
+  graphQLOK.mock.mockImplementation((_query, variables) => {
+    const member = NATIVE_STACK.pullRequests.find(
+      pull => pull.number === variables['number']
+    )
+    assert.ok(member)
+    return Promise.resolve({
+      repository: {
+        pullRequest: {
+          headRefOid: member.headSha,
+          baseRefName: member.baseRef,
+          isDraft: false,
+          reviewDecision:
+            member.number === 122 ? 'CHANGES_REQUESTED' : 'APPROVED'
+        }
+      }
+    })
+  })
+  assert.equal(await recheck(), false)
+  assert.equal(graphQLOK.mock.calls.at(-1)?.arguments[1]['number'], 122)
+})
+
 async function confirmationCi(
   admitted: readonly RawCheckResult[] | null,
   ...pages: readonly (
@@ -2201,7 +2342,15 @@ for (const mode of [
     const result = await prechecks(context, octokit, data)
     assert.equal(result.status, true, result.message)
     assert.equal(result.recheckCi, undefined)
-    if (mode === 'no confirmation') assertCalledTimes(graphQLOK, 1)
+    if (mode === 'no confirmation') {
+      assert.equal(result.recheckAuthorization, undefined)
+      assertCalledTimes(graphQLOK, 1)
+    } else if (mode !== 'skip_ci') {
+      assert.ok(result.recheckAuthorization)
+      assert.equal(await result.recheckAuthorization(), true)
+      assertCalledTimes(getCollabOK, 2)
+      assertCalledTimes(graphQLOK, 1)
+    }
   })
 }
 

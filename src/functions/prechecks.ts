@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import * as core from '../actions-core.ts'
 import {deferredCompletionRequested} from './deferred-completion.ts'
-import {validPermissions} from './valid-permissions.ts'
+import {checkActorPermission, validPermissions} from './valid-permissions.ts'
 import {isAdmin} from './admin.ts'
 import {isOutdated} from './outdated-check.ts'
 import {stringToArray} from './string-to-array.ts'
@@ -818,8 +818,67 @@ export async function prechecks(
 
   message = gateDecision.message
 
+  async function recheckAuthorization(): Promise<boolean | 'ref_changed'> {
+    try {
+      const permission = await checkActorPermission(
+        octokit,
+        context,
+        data.inputs.permissions
+      )
+      if (permission !== true) return false
+      if (!isPullRequestDeployment) return true
+
+      const targets = stack?.pullRequests ?? [
+        {number: context.issue.number, baseRef, headSha: sha}
+      ]
+      let admin: boolean | undefined
+      for (const target of targets) {
+        const result = prechecksGraphqlResult(
+          await octokit.graphql(
+            `query BranchDeployConfirmationReview($owner:String!, $name:String!, $number:Int!) {
+              repository(owner:$owner, name:$name) {
+                pullRequest(number:$number) { baseRefName headRefOid isDraft reviewDecision }
+              }
+            }`,
+            {...variables, number: target.number}
+          )
+        )
+        const pull = result.repository.pullRequest
+        // A decision on another revision cannot authorize the confirmed commit.
+        if (
+          pull.headRefOid !== target.headSha ||
+          pull.baseRefName !== target.baseRef
+        ) {
+          return 'ref_changed'
+        }
+        if (
+          typeof pull.isDraft !== 'boolean' ||
+          (pull.isDraft && !allowDraftDeploy)
+        ) {
+          return false
+        }
+        const decision = pull.reviewDecision
+        if (decision === null || decision === 'APPROVED') continue
+        if (
+          decision !== 'REVIEW_REQUIRED' &&
+          decision !== 'CHANGES_REQUESTED'
+        ) {
+          return false
+        }
+        if (isFork) return false
+        if (noopMode || skipReviews) continue
+        admin ??= await isAdmin(context)
+        if (!admin) return false
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // Return a success message
   return {
+    ...(data.inputs.deployment_confirmation ? {recheckAuthorization} : {}),
     ...(deferredCompletionRequested()
       ? {
           approved_reviews_count: approvedReviewsCount,

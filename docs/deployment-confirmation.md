@@ -33,6 +33,8 @@ The only reaction (👍 or 👎) that will be considered is the first reaction f
 
 ### Confirming a Deployment 👍
 
+When you confirm, we check your repository permissions again. For PR deployments, we also check the draft status and required reviews on the same commit and base branch, including each PR in a stack. This applies even with `skip_ci`. If the head of a PR from a different repository changes while you wait, post a fresh command to confirm the new commit.
+
 For a pull request deployment with CI enabled, we [check CI](./checks.md) again on the exact commit you confirmed. We continue only if the same selected checks still pass. Repositories without CI and workflows that deploy before merging still work as before. CI can still change after we check.
 
 We stop if a selected check appears, disappears, or is replaced, even by a passing rerun.

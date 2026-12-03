@@ -636,7 +636,12 @@ beforeEach(() => {
       sha: mock_sha,
       baseRef: 'main',
       isFork: false,
-      ...(inputs.deployment_confirmation ? {recheckCi: recheckCiMock} : {}),
+      ...(inputs.deployment_confirmation
+        ? {
+            recheckCi: recheckCiMock,
+            recheckAuthorization: () => Promise.resolve(true)
+          }
+        : {}),
       ...(inputs.enable_pr_stacks ? {expectNoStack: true} : {})
     })
   )
@@ -937,6 +942,7 @@ for (const phase of [
           ref: mock_sha,
           status: true,
           message: 'Fork checks passed',
+          recheckAuthorization: () => Promise.resolve(true),
           noopMode: noop,
           sha: mock_sha,
           baseRef: 'main',
@@ -1816,6 +1822,49 @@ test('does not start a deployment if CI turns red while awaiting confirmation', 
   assert.ok(message.includes('https://github.com/corp/test/actions/runs/12345'))
   assertCalledWith(setFailedMock, failure)
 })
+
+for (const [authorization, reason] of [
+  [false, 'prechecks_failed'],
+  ['ref_changed', 'ref_changed']
+] as const) {
+  test(
+    'stops before announcing a deployment after confirmation with ' + reason,
+    async () => {
+      setEnv('INPUT_DEPLOYMENT_CONFIRMATION', 'true')
+      setEnv('INPUT_SKIP_COMPLETING', 'true')
+      const createComment = mock.method(octokit.rest.issues, 'createComment')
+      setPrechecksResult({
+        ref: 'test-ref',
+        status: true,
+        message: 'Ready',
+        noopMode: false,
+        sha: mock_sha,
+        baseRef: 'main',
+        isFork: false,
+        recheckCi: recheckCiMock,
+        recheckAuthorization: () => {
+          assertCalledTimes(deploymentConfirmationMock, 1)
+          assertCalledTimes(recheckCiMock, 1)
+          return Promise.resolve(authorization)
+        }
+      })
+      assert.equal(await run(), 'failure')
+      assertCalledWith(setOutputMock, 'reason_code', reason)
+      assertNotCalled(createComment)
+      assertNotCalledWith(setOutputMock, 'continue', 'true')
+      assertNotCalledWith(setOutputMock, 'context', String)
+      assertNotCalled(createDeploymentMock)
+      assertCalledWith(saveStateMock, 'bypass', 'true')
+      assertCalledTimes(unlockIfUnchangedMock, 1)
+      assert.match(
+        actionStatusMock.mock.calls.at(-1)?.arguments[0].message ?? '',
+        authorization === false
+          ? /permissions and required reviews/i
+          : /deployment ref changed/i
+      )
+    }
+  )
+}
 
 test('does not announce a deployment if the PR head moves during the CI recheck', async () => {
   setEnv('INPUT_DEPLOYMENT_CONFIRMATION', 'true')

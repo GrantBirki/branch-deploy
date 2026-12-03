@@ -531,7 +531,7 @@ Ordinary variable interpolation may produce different bytes because runtime valu
 
 ### What changed
 
-Branch Deploy rechecks the pull request or stable branch immediately before continuing a noop or creating a deployment. Fork deployments keep the commit SHA that passed prechecks and verify the base branch, even if the fork's head has moved. An explicit SHA deployment skips this lookup. If the ref changed after prechecks, the action attempts to release its non-sticky lock, bypasses post mode, and reports `ref_changed`.
+Branch Deploy rechecks the pull request or stable branch immediately before continuing a noop or creating a deployment. PRs from a different repository keep the SHA that passed prechecks and verify the base branch. With [deployment confirmation](./deployment-confirmation.md) enabled, the PR head must still match when we recheck reviews. An explicit SHA deployment skips this lookup. If the ref changed after prechecks, the action attempts to release its non-sticky lock, bypasses post mode, and reports `ref_changed`.
 
 GitHub deployment responses are also checked against the SHA that passed prechecks. A mismatch is marked `error`, a non-sticky lock is released, post mode is bypassed, and the result reports `deployment_sha_mismatch`.
 

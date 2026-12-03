@@ -37,10 +37,15 @@ export async function validPermissions(
   context: BranchDeployContext,
   validPermissionsArray: readonly string[]
 ): Promise<string | true> {
-  // fetch the defined permissions from the Action input
-
   setActionOutput('actor', context.actor)
+  return await checkActorPermission(octokit, context, validPermissionsArray)
+}
 
+export async function checkActorPermission(
+  octokit: PermissionsOctokit,
+  context: BranchDeployContext,
+  validPermissionsArray: readonly string[]
+): Promise<string | true> {
   if (isReservedActor(context.actor)) {
     return 'GitHub usernames `true` and `false` are reserved by Branch Deploy and cannot issue commands.'
   }
