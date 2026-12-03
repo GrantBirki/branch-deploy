@@ -39676,8 +39676,10 @@ function isReservedActor(actor) {
 // :param validPermissionsArray: An array of permissions that the actor must have
 // :returns: An error string if the actor doesn't have permissions, otherwise true
 async function validPermissions(octokit, context, validPermissionsArray) {
-    // fetch the defined permissions from the Action input
     setActionOutput('actor', context.actor);
+    return await checkActorPermission(octokit, context, validPermissionsArray);
+}
+async function checkActorPermission(octokit, context, validPermissionsArray) {
     if (isReservedActor(context.actor)) {
         return 'GitHub usernames `true` and `false` are reserved by Branch Deploy and cannot issue commands.';
     }
@@ -41165,8 +41167,57 @@ async function prechecks(context, octokit, data) {
         setActionOutput('sha_deployment', sha);
     }
     message = gateDecision.message;
+    async function recheckAuthorization() {
+        try {
+            const permission = await checkActorPermission(octokit, context, data.inputs.permissions);
+            if (permission !== true)
+                return false;
+            if (!isPullRequestDeployment)
+                return true;
+            const targets = stack?.pullRequests ?? [
+                { number: context.issue.number, baseRef, headSha: sha }
+            ];
+            let admin;
+            for (const target of targets) {
+                const result = prechecksGraphqlResult(await octokit.graphql(`query BranchDeployConfirmationReview($owner:String!, $name:String!, $number:Int!) {
+              repository(owner:$owner, name:$name) {
+                pullRequest(number:$number) { baseRefName headRefOid isDraft reviewDecision }
+              }
+            }`, { ...variables, number: target.number }));
+                const pull = result.repository.pullRequest;
+                // A decision on another revision cannot authorize the confirmed commit.
+                if (pull.headRefOid !== target.headSha ||
+                    pull.baseRefName !== target.baseRef) {
+                    return 'ref_changed';
+                }
+                if (typeof pull.isDraft !== 'boolean' ||
+                    (pull.isDraft && !allowDraftDeploy)) {
+                    return false;
+                }
+                const decision = pull.reviewDecision;
+                if (decision === null || decision === 'APPROVED')
+                    continue;
+                if (decision !== 'REVIEW_REQUIRED' &&
+                    decision !== 'CHANGES_REQUESTED') {
+                    return false;
+                }
+                if (isFork)
+                    return false;
+                if (noopMode || skipReviews)
+                    continue;
+                admin ??= await isAdmin(context);
+                if (!admin)
+                    return false;
+            }
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
     // Return a success message
     return {
+        ...(data.inputs.deployment_confirmation ? { recheckAuthorization } : {}),
         ...(deferredCompletionRequested()
             ? {
                 approved_reviews_count: approvedReviewsCount,
@@ -42475,7 +42526,7 @@ async function acquireDeploymentLock(request, ready) {
     };
 }
 async function changedRefOutcome(request, ready, lease, deploymentType) {
-    const { context, inputs, octokit, reactionId } = request;
+    const { context, inputs, octokit } = request;
     let unchanged;
     if (ready.precheck.stack === undefined) {
         unchanged = await selectedRefMatches(octokit, context, {
@@ -42499,6 +42550,10 @@ async function changedRefOutcome(request, ready, lease, deploymentType) {
     }
     if (unchanged)
         return null;
+    return reportChangedRef(request, ready, lease, deploymentType);
+}
+async function reportChangedRef(request, ready, lease, deploymentType) {
+    const { context, octokit, reactionId } = request;
     const message = dedent(`
     ### Deployment Ref Changed
 
@@ -42790,13 +42845,20 @@ async function continueDeployment(request, ready, lease, progress) {
     const confirmationFailure = await confirmDeployment(request, ready, lease, deploymentType, githubRunId, logUrl);
     if (confirmationFailure !== null)
         return confirmationFailure;
-    if (precheck.recheckCi !== undefined) {
-        const { commitStatus, failure, checksChanged } = await precheck.recheckCi();
-        setActionOutput('commit_status', commitStatus);
-        if (failure !== undefined) {
-            const recovery = checksChanged === true
-                ? 'The selected CI checks changed while we waited. Post a new deployment command and confirm the commit it shows.'
-                : 'Branch Deploy could not verify that all selected CI checks still pass. Check the workflow run for the reason before posting another deployment command.';
+    if (request.inputs.deployment_confirmation) {
+        const ci = await precheck.recheckCi?.();
+        if (ci !== undefined)
+            setActionOutput('commit_status', ci.commitStatus);
+        const authorization = ci?.failure === undefined && (await precheck.recheckAuthorization?.());
+        if (authorization === 'ref_changed') {
+            return reportChangedRef(request, ready, lease, deploymentType);
+        }
+        if (authorization !== true) {
+            const recovery = ci?.failure === undefined
+                ? 'Branch Deploy could not verify your permissions and required reviews. Check the pull request and post a new command.'
+                : ci.checksChanged === true
+                    ? 'The selected CI checks changed while we waited. Post a new deployment command and confirm the commit it shows.'
+                    : 'Branch Deploy could not verify that all selected CI checks still pass. Check the workflow run for the reason before posting another deployment command.';
             const message = dedent(`
         ### Deployment stopped after confirmation
 
@@ -42805,14 +42867,14 @@ async function continueDeployment(request, ready, lease, progress) {
         [View the workflow run](${logUrl}) for details.
       `);
             saveActionState('bypass', 'true');
-            await lease.cleanup('after the CI recheck stopped the deployment');
+            await lease.cleanup('after confirmation checks stopped the deployment');
             try {
                 await actionStatus({ context, octokit, reactionId, message });
             }
             catch (error) {
-                warning(`failed to report CI after confirmation: ${legacyApiError(error).message}`);
+                warning(`failed to report checks after confirmation: ${legacyApiError(error).message}`);
             }
-            setFailed(failure);
+            setFailed(ci?.failure ?? recovery);
             return terminal(request, {
                 runResult: 'failure',
                 decision: 'failure',
