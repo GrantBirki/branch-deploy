@@ -94,19 +94,29 @@ test('only the unlock target counts for the explicit environment check', () => {
     ...config,
     unlockTrigger: '/release'
   })
-  assert.strictEqual(result.unlockTarget, '')
+  assert.strictEqual(result.lockTarget, '')
   assert.strictEqual(result.naked.isNaked, true)
   assert.strictEqual(result.naked.globalBypass, false)
 })
 
-test('preserves global substring bypass and empty-global behavior', () => {
+test('lock details preserve the target and still require an explicit environment when configured', () => {
   assert.strictEqual(
-    analyzeIssueCommand('.lock --globalish', config).naked.globalBypass,
-    true
+    analyzeIssueCommand('.wcid north  east', config).lockTarget,
+    'north  east'
   )
   assert.strictEqual(
-    analyzeIssueCommand('.deploy', {...config, globalFlag: ''}).naked
-      .globalBypass,
+    analyzeIssueCommand('.lock --info --info', config).naked.isNaked,
+    true
+  )
+})
+
+test('partial and empty global flags never bypass the explicit environment check', () => {
+  assert.strictEqual(
+    analyzeIssueCommand('.lock --globalish', config).naked.globalBypass,
+    false
+  )
+  assert.strictEqual(
+    analyzeIssueCommand('.deploy', {...config, globalFlag: ''}).naked.isNaked,
     true
   )
 })
@@ -189,7 +199,7 @@ test('fails closed when splitting a custom parameter suffix returns no command',
   )
 
   assert.deepStrictEqual(
-    analyzeNakedCommand('/ship :: --flag=true', '::', ['/ship'], '--global'),
+    analyzeNakedCommand('/ship :: --flag=true', '::', ['/ship']),
     {body: '', globalBypass: false, isNaked: false, params: ' --flag=true'}
   )
 })

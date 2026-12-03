@@ -2329,6 +2329,47 @@ for (const [body, operation] of [
   })
 }
 
+for (const [body, flag] of [
+  ['.lock development', ''],
+  ['.unlock', '   '],
+  ['.wcid', '']
+] as const) {
+  test(`rejects a blank global_lock_flag before handling ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', flag)
+    setCommentBody(body)
+    await run()
+    assertCalledWith(setFailedMock, 'global_lock_flag cannot be blank')
+    assertCalledWith(saveStateMock, 'bypass', 'true')
+    assertNotCalled(lockMock)
+    assertNotCalled(unlockMock)
+  })
+}
+
+for (const [body, environment] of [
+  ['.lock small --reason check all', 'small'],
+  ['.wcid small', 'small'],
+  ['.lock all', null],
+  ['.lock --info all', null]
+] as const) {
+  test(`only an exact global flag selects the global lock for ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', 'all')
+    setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,small')
+    setLockResult({
+      status: null,
+      lockData: null,
+      environment,
+      global: environment === null,
+      globalFlag: 'all'
+    })
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    assert.strictEqual(
+      lockMock.mock.calls[0]?.arguments[0].environment,
+      environment
+    )
+  })
+}
+
 test('successfully runs the action in lock mode with a reason', async () => {
   setValidPermissionsResult(true)
   setLockResult({

@@ -71,8 +71,6 @@ beforeEach(testContext => {
     'INPUT_ENVIRONMENT_TARGETS',
     'production,development,staging'
   )
-  stubEnv(testContext, 'INPUT_GLOBAL_LOCK_FLAG', '--global')
-  stubEnv(testContext, 'INPUT_LOCK_INFO_ALIAS', '.wcid')
 })
 
 const environment = 'production'
@@ -109,9 +107,8 @@ const lockRequestDefaults = {
   environment,
   mode: 'lock',
   octokit,
-  reactionId: 123,
-  trigger: '.lock'
-} satisfies Omit<LockEnvironmentRequest, 'body' | 'unlockTarget'>
+  reactionId: 123
+} satisfies Omit<LockEnvironmentRequest, 'command'>
 
 function deploymentRequest(
   requestBody: string,
@@ -121,7 +118,7 @@ function deploymentRequest(
 }
 
 function lockRequest(requestBody: string): LockEnvironmentRequest {
-  const {unlockTarget} = analyzeIssueCommand(requestBody, {
+  const command = analyzeIssueCommand(requestBody, {
     globalFlag: '--global',
     helpTrigger: '.help',
     lockInfoAlias: '.wcid',
@@ -131,7 +128,7 @@ function lockRequest(requestBody: string): LockEnvironmentRequest {
     trigger: '.deploy',
     unlockTrigger: '.unlock'
   })
-  return {...lockRequestDefaults, body: requestBody, unlockTarget}
+  return {...lockRequestDefaults, command}
 }
 
 test('checks the comment body and does not find an explicit environment target', async () => {

@@ -287,7 +287,6 @@ export async function run(): Promise<RunResult> {
     ) {
       return finish(
         await runDirectOperation({
-          body,
           command: {...command, dispatch: command.dispatch},
           context: actionContext,
           environment: inputs.environment,

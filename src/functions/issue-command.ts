@@ -37,7 +37,8 @@ export interface IssueCommandAnalysis {
     readonly unlock: boolean
   }
   readonly naked: NakedCommandAnalysis
-  readonly unlockTarget: string | null
+  // An empty target uses the default environment. Only an explicit global flag yields null.
+  readonly lockTarget: string | null
   readonly operation:
     | 'deploy'
     | 'help'
@@ -59,10 +60,10 @@ export function analyzeNakedCommand(
   body: string,
   paramSeparator: string,
   triggers: readonly string[],
-  globalFlag: string
+  globalBypass = false
 ): NakedCommandAnalysis {
   let normalized = body.trim()
-  if (normalized.includes(globalFlag)) {
+  if (globalBypass) {
     return {body: normalized, globalBypass: true, isNaked: false, params: ''}
   }
 
@@ -135,22 +136,47 @@ export function analyzeIssueCommand(
           ? 'deployment'
           : 'none'
 
-  // An unlock reason is free text. Only the target may select the global lock.
-  const unlockTarget =
+  let lockTarget: string | null = ''
+  if (
+    dispatch === 'lock' ||
+    dispatch === 'lock_info' ||
     dispatch === 'unlock'
-      ? body
-          .slice(config.unlockTrigger.length)
-          .replace(/\s--reason(?=\s|$).*/su, '')
-          .trim()
-      : null
+  ) {
+    if (config.globalFlag.trim() === '') {
+      throw new Error('global_lock_flag cannot be blank')
+    }
+    const trigger =
+      dispatch === 'unlock'
+        ? config.unlockTrigger
+        : matches.lock
+          ? config.lockTrigger
+          : config.lockInfoAlias
+    // The trigger and free-text reason can both contain the flag.
+    lockTarget = body
+      .slice(trigger.length)
+      .replace(/\s--reason(?=\s|$).*/su, '')
+      .trim()
+    if (dispatch === 'lock_info') {
+      lockTarget = lockTarget
+        .split(/(\s+)/u)
+        .filter(
+          word =>
+            !LOCK_METADATA.lockInfoFlags.some(flag => flag.trim() === word)
+        )
+        .join('')
+        .trim()
+    }
+    if (lockTarget === '') body = trigger
+    if (lockTarget === config.globalFlag) lockTarget = null
+  }
 
   return {
     dispatch,
-    unlockTarget,
+    lockTarget,
     hasLockInfoFlag,
     matches,
     naked: analyzeNakedCommand(
-      unlockTarget === null ? body : `${config.unlockTrigger} ${unlockTarget}`,
+      body,
       config.paramSeparator,
       [
         config.trigger,
@@ -159,7 +185,7 @@ export function analyzeIssueCommand(
         config.unlockTrigger,
         config.lockInfoAlias
       ],
-      config.globalFlag
+      lockTarget === null
     ),
     operation,
     outputType

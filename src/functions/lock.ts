@@ -385,63 +385,6 @@ function constructUnlockCommand(
   return `${unlockTrigger} ${String(environment)}`
 }
 
-// Helper function to find the environment to be locked (if any - otherwise, the default)
-// This function will also check if the global lock flag was provided
-// If the global lock flag was provided, the environment will be set to null
-// :param context: The GitHub Actions event context
-// :returns: An object - EX: {environment: 'staging', global: false}
-function findEnvironment(
-  context: BranchDeployContext
-):
-  | {readonly environment: null; readonly global: true}
-  | {readonly environment: string; readonly global: false} {
-  // Get the body of the comment
-  let body = issueCommentContext(context).payload.comment.body.trim()
-
-  // Get the global lock flag from the Action input
-  const globalFlag = getActionInput('global_lock_flag').trim()
-
-  // Check if the global lock flag was provided
-  if (body.includes(globalFlag)) {
-    return {
-      environment: null,
-      global: true
-    }
-  }
-
-  // also remove any lock flags from the body
-  LOCK_METADATA.lockInfoFlags.forEach(flag => {
-    body = body.replace(flag, '').trim()
-  })
-
-  // remove everything from the body after --reason
-  if (body.includes('--reason')) {
-    body = legacyArrayElement(body.split('--reason')[0]).trim()
-  }
-
-  // remove the lock command from the body
-  const lockTrigger = getActionInput('lock_trigger').trim()
-  body = body.replace(lockTrigger, '').trim()
-
-  // remove the lock info alias command from the body
-  const lockInfoAlias = getActionInput('lock_info_alias').trim()
-  body = body.replace(lockInfoAlias, '').trim()
-
-  // If the body is empty, return the default environment
-  if (body === '') {
-    return {
-      environment: getActionInput('environment').trim(),
-      global: false
-    }
-  } else {
-    // If there is anything left in the body, return that as the environment
-    return {
-      environment: body,
-      global: false
-    }
-  }
-}
-
 // Helper function to find a --reason flag in the comment body for a lock request
 // :param context: The GitHub Actions event context
 // :param sticky: A bool indicating whether the lock is sticky or not (should persist forever) - non-sticky locks are inherent from deployments
@@ -455,14 +398,7 @@ function findReason(
     return 'deployment'
   }
 
-  // Get the global lock flag from the Action input
-  const globalFlag = getActionInput('global_lock_flag').trim()
-
-  // Get the body of the comment and remove the global lock flag from the string
-  const body = issueCommentContext(context)
-    .payload.comment.body.trim()
-    .replace(globalFlag, '')
-    .trim()
+  const body = issueCommentContext(context).payload.comment.body.trim()
 
   // Check if --reason was provided
   if (!body.includes('--reason')) {
@@ -783,7 +719,7 @@ export interface LockRequest {
 // :param ref: The branch which requested the lock / deployment
 // :param reactionId: The ID of the reaction to add to the issue comment (use if the lock is already claimed or if we claimed it with 'sticky')
 // :param sticky: A bool indicating whether the lock is sticky or not (should persist forever)
-// :param environment: The environment to lock (can be passed in if already known - otherwise we try and find it)
+// :param environment: The validated environment, or null for a global lock
 // :param detailsOnly: A bool indicating whether to only return the details of the lock and not alter its state
 // :param postDeployStep: A bool indicating whether this function is being called from the post-deploy step
 // :param leaveComment: A bool indicating whether to leave a comment or not (default: true)
@@ -805,8 +741,8 @@ export interface LockRequest {
 export async function lock(request: LockRequest): Promise<LockResponse> {
   const {context, leaveComment, mode, octokit, reactionId, ref, sticky} =
     request
-  let environment = request.environment
-  let global: boolean
+  const environment = request.environment
+  const global = environment === null
   const detailsOnly = mode.type === 'details'
   const postDeployStep = mode.postDeployStep
 
@@ -821,16 +757,6 @@ export async function lock(request: LockRequest): Promise<LockResponse> {
 
   // Attempt to obtain a reason from the context for the lock - either a string or null
   const reason = findReason(context, sticky)
-
-  // Find the environment from the context if it was not passed in
-  if (environment === null) {
-    const envObject = findEnvironment(context)
-    environment = envObject.environment
-    global = envObject.global
-  } else {
-    // if the environment was passed in, we can assume it is not a global lock
-    global = false
-  }
 
   // construct the branch name for the lock
   const branchName = constructBranchName(environment, global)
