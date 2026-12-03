@@ -35789,9 +35789,6 @@ function legacyLength(value) {
 function legacyTruthy(value) {
     return Boolean(value);
 }
-function legacyLooselyTrue(value) {
-    return value == true;
-}
 function legacyStrictTrue(value) {
     return value === true;
 }
@@ -39931,6 +39928,46 @@ function stringToArray(string) {
     }
 }
 
+;// CONCATENATED MODULE: ./src/functions/selected-ref-check.ts
+
+function validRepositoryId(id) {
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+}
+// A repository's fork flag describes its ancestry, not the source of this PR.
+function isCrossRepository(pull) {
+    const headId = pull.head.repo?.id;
+    const baseId = pull.base?.repo?.id;
+    if (!validRepositoryId(headId) || !validRepositoryId(baseId))
+        return null;
+    return headId !== baseId;
+}
+async function selectedRefMatches(octokit, context, request) {
+    if (request.exactSha)
+        return true;
+    if (request.stableBranchUsed) {
+        const branch = await octokit.rest.repos.getBranch({
+            ...context.repo,
+            branch: request.stableBranch,
+            headers: API_HEADERS
+        });
+        return branch.data.commit.sha === request.expectedSha;
+    }
+    const pull = await octokit.rest.pulls.get({
+        ...context.repo,
+        pull_number: context.issue.number,
+        headers: API_HEADERS
+    });
+    if (request.expectNoStack === true &&
+        pull.data.stack !== null &&
+        pull.data.stack !== undefined) {
+        return false;
+    }
+    // Fork deployments keep their checked SHA if the head advances, but their base still determines review policy.
+    return (pull.data.base?.ref === request.expectedBaseRef &&
+        isCrossRepository(pull.data) === request.isFork &&
+        (request.isFork || pull.data.head.sha === request.expectedSha));
+}
+
 ;// CONCATENATED MODULE: ./src/functions/precheck-gates.ts
 
 function accept(message, logs = [{ level: 'info', message }]) {
@@ -40641,6 +40678,7 @@ async function loadPrStackRequiredChecks(octokit, request) {
 
 
 
+
 const UNVERIFIED_BASE = {
     commitStatus: 'UNAVAILABLE',
     kind: 'base-unverified',
@@ -40702,7 +40740,6 @@ async function prechecks(context, octokit, data) {
     let ref = prData.head.ref;
     const noopMode = data.environmentObj.noop;
     let forkBypass = false;
-    const isFork = legacyLooselyTrue(prData.head.repo?.fork);
     // Make an API call to get the base branch
     // https://docs.github.com/en/rest/branches/branches?apiVersion=2022-11-28#get-a-branch
     const stableBaseBranch = await octokit.rest.repos.getBranch({
@@ -40734,6 +40771,14 @@ async function prechecks(context, octokit, data) {
             status: false
         };
     }
+    const crossRepository = isCrossRepository(prData);
+    if (crossRepository === null && isNotStableBranchDeploy) {
+        return {
+            message: '### ⚠️ Cannot proceed with deployment\n\nThe Action could not verify the repositories for this pull request. Retry the command once GitHub can identify both repositories.',
+            status: false
+        };
+    }
+    const isFork = crossRepository === true;
     let stack = null;
     let stackRequiredChecks = null;
     let expectNoStack = false;
@@ -40759,15 +40804,7 @@ async function prechecks(context, octokit, data) {
                 }
             }
             else {
-                // A fork repository can contain same-repository PRs. Only a known
-                // cross-repository fork can skip the ordinary membership recheck.
-                const headRepository = prData.head.repo?.full_name;
-                expectNoStack =
-                    !isFork ||
-                        typeof headRepository !== 'string' ||
-                        !/^[^/\s]+\/[^/\s]+$/u.test(headRepository) ||
-                        headRepository.toLowerCase() ===
-                            `${context.repo.owner}/${context.repo.repo}`.toLowerCase();
+                expectNoStack = !isFork;
             }
         }
         catch (error) {
@@ -42067,34 +42104,6 @@ function checkStatus(check) {
         throw new Error(`A check result has an invalid status: ${String(status)}`);
     }
     return status;
-}
-
-;// CONCATENATED MODULE: ./src/functions/selected-ref-check.ts
-
-async function selectedRefMatches(octokit, context, request) {
-    if (request.exactSha)
-        return true;
-    if (request.stableBranchUsed) {
-        const branch = await octokit.rest.repos.getBranch({
-            ...context.repo,
-            branch: request.stableBranch,
-            headers: API_HEADERS
-        });
-        return branch.data.commit.sha === request.expectedSha;
-    }
-    const pull = await octokit.rest.pulls.get({
-        ...context.repo,
-        pull_number: context.issue.number,
-        headers: API_HEADERS
-    });
-    if (request.expectNoStack === true &&
-        pull.data.stack !== null &&
-        pull.data.stack !== undefined) {
-        return false;
-    }
-    // Fork deployments keep their checked SHA if the head advances, but their base still determines review policy.
-    return (pull.data.base?.ref === request.expectedBaseRef &&
-        (request.isFork || pull.data.head.sha === request.expectedSha));
 }
 
 ;// CONCATENATED MODULE: ./src/functions/unlock-if-unchanged.ts
