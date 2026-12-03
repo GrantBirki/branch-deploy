@@ -38737,6 +38737,8 @@ async function environmentTargets(request) {
 }
 
 ;// CONCATENATED MODULE: ./src/functions/lock-metadata.ts
+// The first standalone --reason starts free text, including any later flags.
+const LOCK_REASON = /\s--reason(?=\s|$)(.*)/su;
 const LOCK_METADATA = {
     lockInfoFlags: [' --info', ' --i', ' -i', ' --details', ' --d', ' -d'],
     lockBranchSuffix: 'branch-deploy-lock',
@@ -39112,20 +39114,10 @@ function findReason(context, sticky) {
     if (sticky === false) {
         return 'deployment';
     }
-    const body = issueCommentContext(context).payload.comment.body.trim();
-    // Check if --reason was provided
-    if (!body.includes('--reason')) {
-        // If no reason was provided, return null
+    const body = issueCommentContext(context).payload.comment.body;
+    const reason = body.match(LOCK_REASON)?.[1]?.trim();
+    if (reason === undefined || reason === '')
         return null;
-    }
-    // Find the --reason flag in the body
-    const reasonRaw = body.split('--reason')[1];
-    // Remove whitespace
-    const reason = legacyArrayElement(reasonRaw).trim();
-    // If the reason is empty, return null
-    if (reason === '') {
-        return null;
-    }
     // Return the reason for the lock request
     debug(`reason: ${reason}`);
     return reason;
@@ -44728,11 +44720,8 @@ function triggerCheck(body, trigger) {
 ;// CONCATENATED MODULE: ./src/functions/issue-command.ts
 
 
-function analyzeNakedCommand(body, paramSeparator, triggers, globalBypass = false) {
+function analyzeNakedCommand(body, paramSeparator, triggers) {
     let normalized = body.trim();
-    if (globalBypass) {
-        return { body: normalized, globalBypass: true, isNaked: false, params: '' };
-    }
     for (const flag of LOCK_METADATA.lockInfoFlags) {
         normalized = normalized.replace(flag, '').trim();
     }
@@ -44761,7 +44750,18 @@ function analyzeIssueCommand(body, config) {
         help: triggerCheck(body, config.helpTrigger),
         lockInfoAlias: triggerCheck(body, config.lockInfoAlias)
     };
-    const hasLockInfoFlag = LOCK_METADATA.lockInfoFlags.some(flag => body.includes(flag));
+    const lockTrigger = matches.lockInfoAlias
+        ? config.lockInfoAlias
+        : matches.lock
+            ? config.lockTrigger
+            : matches.unlock
+                ? config.unlockTrigger
+                : null;
+    const lockArgs = lockTrigger === null
+        ? ''
+        : body.slice(lockTrigger.length).replace(LOCK_REASON, '');
+    const hasLockInfoFlag = LOCK_METADATA.lockInfoFlags.some(flag => lockArgs.includes(flag));
+    const lockOperation = matches.lockInfoAlias || hasLockInfoFlag ? 'lock_info' : 'lock';
     let operation = 'none';
     let outputType = null;
     if (matches.deploy || matches.noop) {
@@ -44769,7 +44769,7 @@ function analyzeIssueCommand(body, config) {
         outputType = 'deploy';
     }
     else if (matches.lock) {
-        operation = hasLockInfoFlag ? 'lock_info' : 'lock';
+        operation = lockOperation;
         outputType = 'lock';
     }
     else if (matches.unlock) {
@@ -44787,31 +44787,19 @@ function analyzeIssueCommand(body, config) {
     const dispatch = matches.help
         ? 'help'
         : matches.lock || matches.lockInfoAlias
-            ? hasLockInfoFlag || matches.lockInfoAlias
-                ? 'lock_info'
-                : 'lock'
+            ? lockOperation
             : matches.unlock
                 ? 'unlock'
                 : matches.deploy || matches.noop
                     ? 'deployment'
                     : 'none';
     let lockTarget = '';
-    if (dispatch === 'lock' ||
-        dispatch === 'lock_info' ||
-        dispatch === 'unlock') {
+    let naked;
+    if (lockTrigger !== null && dispatch !== 'help') {
         if (config.globalFlag.trim() === '') {
             throw new Error('global_lock_flag cannot be blank');
         }
-        const trigger = dispatch === 'unlock'
-            ? config.unlockTrigger
-            : matches.lock
-                ? config.lockTrigger
-                : config.lockInfoAlias;
-        // The trigger and free-text reason can both contain the flag.
-        lockTarget = body
-            .slice(trigger.length)
-            .replace(/\s--reason(?=\s|$).*/su, '')
-            .trim();
+        lockTarget = lockArgs.trim();
         if (dispatch === 'lock_info') {
             lockTarget = lockTarget
                 .split(/(\s+)/u)
@@ -44819,23 +44807,30 @@ function analyzeIssueCommand(body, config) {
                 .join('')
                 .trim();
         }
-        if (lockTarget === '')
-            body = trigger;
         if (lockTarget === config.globalFlag)
             lockTarget = null;
+        naked = {
+            body: lockTrigger,
+            globalBypass: lockTarget === null,
+            isNaked: lockTarget === '',
+            params: ''
+        };
+    }
+    else {
+        naked = analyzeNakedCommand(body, config.paramSeparator, [
+            config.trigger,
+            config.noopTrigger,
+            config.lockTrigger,
+            config.unlockTrigger,
+            config.lockInfoAlias
+        ]);
     }
     return {
         dispatch,
         lockTarget,
         hasLockInfoFlag,
         matches,
-        naked: analyzeNakedCommand(body, config.paramSeparator, [
-            config.trigger,
-            config.noopTrigger,
-            config.lockTrigger,
-            config.unlockTrigger,
-            config.lockInfoAlias
-        ], lockTarget === null),
+        naked,
         operation,
         outputType
     };
