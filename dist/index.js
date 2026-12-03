@@ -37131,15 +37131,6 @@ function checkInput(input) {
     return input;
 }
 
-;// CONCATENATED MODULE: ./src/functions/lock-metadata.ts
-const LOCK_METADATA = {
-    lockInfoFlags: [' --info', ' --i', ' -i', ' --details', ' --d', ' -d'],
-    lockBranchSuffix: 'branch-deploy-lock',
-    globalLockBranch: 'global-branch-deploy-lock',
-    lockCommitMsg: 'lock [skip ci]',
-    lockFile: 'lock.json'
-};
-
 // EXTERNAL MODULE: external "util"
 var external_util_ = __nccwpck_require__(9023);
 ;// CONCATENATED MODULE: external "path"
@@ -38406,7 +38397,6 @@ function parseParams(params) {
 
 
 
-
 // Helper function to that does environment checks specific to branch deploys
 // :param environment_targets_sanitized: The list of environment targets
 // :param body: The body of the comment
@@ -38625,68 +38615,6 @@ function onDeploymentChecks(environment_targets_sanitized, body, trigger, noop_t
         sha: null
     };
 }
-// Helper function to that does environment checks specific to lock/unlock commands
-// :param environment_targets_sanitized: The list of environment targets
-// :param body: The body of the comment
-// :param lock_trigger: The trigger used to initiate the lock command
-// :param unlockTarget: The requested unlock target, or null for other lock commands
-// :param environment: The default environment from the Actions inputs
-// :returns: The environment target if found, false otherwise
-function onLockChecks(environment_targets_sanitized, body, lock_trigger, unlockTarget, environment) {
-    const globalFlag = getActionInput('global_lock_flag').trim();
-    if (unlockTarget !== null) {
-        if (unlockTarget === '') {
-            debug('using default environment for unlock request');
-            return environment;
-        }
-        if (unlockTarget === globalFlag)
-            return null;
-        if (!environment_targets_sanitized.includes(unlockTarget))
-            return false;
-        debug(`found environment target for unlock request: ${unlockTarget}`);
-        return unlockTarget;
-    }
-    if (body.includes(globalFlag)) {
-        debug('global lock flag found in environment target check');
-        return null;
-    }
-    // remove any lock flags from the body
-    LOCK_METADATA.lockInfoFlags.forEach(flag => {
-        body = body.replace(flag, '').trim();
-    });
-    // remove the --reason <text> from the body if it exists
-    if (body.includes('--reason')) {
-        debug(`'--reason' found in comment body: ${body} - attempting to remove for environment checks`);
-        body = legacyArrayElement(body.split('--reason')[0]);
-        debug(`comment body after '--reason' removal: ${body}`);
-    }
-    // Get the lock info alias from the action inputs
-    const lockInfoAlias = getActionInput('lock_info_alias');
-    // if the body matches the lock trigger exactly, just use the default environment
-    if (body.trim() === lock_trigger.trim()) {
-        debug('using default environment for lock request');
-        return environment;
-    }
-    // if the body matches the lock info alias exactly, just use the default environment
-    if (body.trim() === lockInfoAlias.trim()) {
-        debug('using default environment for lock info request');
-        return environment;
-    }
-    // Loop through all the environment targets to see if an explicit target is being used
-    for (const target of environment_targets_sanitized) {
-        // If the body on a branch deploy contains the target
-        if (body.replace(lock_trigger, '').trim() === target) {
-            debug(`found environment target for lock request: ${target}`);
-            return target;
-        }
-        else if (body.replace(lockInfoAlias, '').trim() === target) {
-            debug(`found environment target for lock info request: ${target}`);
-            return target;
-        }
-    }
-    // If we get here, then no valid environment target was found
-    return false;
-}
 // Helper function to find the environment URL for a given environment target (if it exists)
 // :param environment: The environment target
 // :param environment_urls: The environment URLs from the action inputs
@@ -38730,7 +38658,7 @@ function findEnvironmentUrl(environment, environment_urls) {
     return null;
 }
 async function environmentTargets(request) {
-    const { body, context, environment, octokit, reactionId, trigger } = request;
+    const { context, environment, octokit, reactionId } = request;
     // Get the environment targets from the action inputs
     const environment_targets = getActionInput('environment_targets');
     // Sanitized the input to remove any whitespace and split into an array
@@ -38741,12 +38669,18 @@ async function environmentTargets(request) {
     const environment_targets_joined = environment_targets_sanitized.join(',');
     // Lock requests and deployment requests have intentionally separate fields.
     if (request.mode === 'lock') {
-        const environmentDetected = onLockChecks(environment_targets_sanitized, body, trigger, request.unlockTarget, environment);
-        if (environmentDetected === null) {
+        const { lockTarget, outputType } = request.command;
+        if (lockTarget === null) {
             return { environment: 'GLOBAL_REQUEST', environmentUrl: null, global: true };
         }
-        if (environmentDetected !== false) {
-            return { environment: environmentDetected, environmentUrl: null };
+        const kind = outputType === 'lock-info-alias' ? 'lock info' : outputType;
+        if (lockTarget === '') {
+            debug(`using default environment for ${String(kind)} request`);
+            return { environment, environmentUrl: null };
+        }
+        if (environment_targets_sanitized.includes(lockTarget)) {
+            debug(`found environment target for ${String(kind)} request: ${lockTarget}`);
+            return { environment: lockTarget, environmentUrl: null };
         }
         // If we get here, then no valid environment target was found
         const message = dedent(`
@@ -38767,7 +38701,7 @@ async function environmentTargets(request) {
     }
     else {
         // If lockChecks is set to false, this request is for a branch deploy to check the body for an environment target
-        const environmentObj = onDeploymentChecks(environment_targets_sanitized, body, trigger, request.alternateTrigger, request.stableBranch, environment, request.paramSeparator);
+        const environmentObj = onDeploymentChecks(environment_targets_sanitized, request.body, request.trigger, request.alternateTrigger, request.stableBranch, environment, request.paramSeparator);
         const environmentDetected = environmentObj.target;
         // If no environment target was found, let the user know via a comment and return false
         if (environmentDetected === false) {
@@ -38801,6 +38735,15 @@ async function environmentTargets(request) {
         };
     }
 }
+
+;// CONCATENATED MODULE: ./src/functions/lock-metadata.ts
+const LOCK_METADATA = {
+    lockInfoFlags: [' --info', ' --i', ' -i', ' --details', ' --d', ' -d'],
+    lockBranchSuffix: 'branch-deploy-lock',
+    globalLockBranch: 'global-branch-deploy-lock',
+    lockCommitMsg: 'lock [skip ci]',
+    lockFile: 'lock.json'
+};
 
 ;// CONCATENATED MODULE: ./src/functions/valid-branch-name.ts
 
@@ -39160,52 +39103,6 @@ function constructUnlockCommand(environment, global) {
     // If the lock is not global, return the environment-specific lock branch name
     return `${unlockTrigger} ${String(environment)}`;
 }
-// Helper function to find the environment to be locked (if any - otherwise, the default)
-// This function will also check if the global lock flag was provided
-// If the global lock flag was provided, the environment will be set to null
-// :param context: The GitHub Actions event context
-// :returns: An object - EX: {environment: 'staging', global: false}
-function findEnvironment(context) {
-    // Get the body of the comment
-    let body = issueCommentContext(context).payload.comment.body.trim();
-    // Get the global lock flag from the Action input
-    const globalFlag = getActionInput('global_lock_flag').trim();
-    // Check if the global lock flag was provided
-    if (body.includes(globalFlag)) {
-        return {
-            environment: null,
-            global: true
-        };
-    }
-    // also remove any lock flags from the body
-    LOCK_METADATA.lockInfoFlags.forEach(flag => {
-        body = body.replace(flag, '').trim();
-    });
-    // remove everything from the body after --reason
-    if (body.includes('--reason')) {
-        body = legacyArrayElement(body.split('--reason')[0]).trim();
-    }
-    // remove the lock command from the body
-    const lockTrigger = getActionInput('lock_trigger').trim();
-    body = body.replace(lockTrigger, '').trim();
-    // remove the lock info alias command from the body
-    const lockInfoAlias = getActionInput('lock_info_alias').trim();
-    body = body.replace(lockInfoAlias, '').trim();
-    // If the body is empty, return the default environment
-    if (body === '') {
-        return {
-            environment: getActionInput('environment').trim(),
-            global: false
-        };
-    }
-    else {
-        // If there is anything left in the body, return that as the environment
-        return {
-            environment: body,
-            global: false
-        };
-    }
-}
 // Helper function to find a --reason flag in the comment body for a lock request
 // :param context: The GitHub Actions event context
 // :param sticky: A bool indicating whether the lock is sticky or not (should persist forever) - non-sticky locks are inherent from deployments
@@ -39215,13 +39112,7 @@ function findReason(context, sticky) {
     if (sticky === false) {
         return 'deployment';
     }
-    // Get the global lock flag from the Action input
-    const globalFlag = getActionInput('global_lock_flag').trim();
-    // Get the body of the comment and remove the global lock flag from the string
-    const body = issueCommentContext(context)
-        .payload.comment.body.trim()
-        .replace(globalFlag, '')
-        .trim();
+    const body = issueCommentContext(context).payload.comment.body.trim();
     // Check if --reason was provided
     if (!body.includes('--reason')) {
         // If no reason was provided, return null
@@ -39434,7 +39325,7 @@ async function ambiguousLockResponse({ branchName, context, environment, global,
 // :param ref: The branch which requested the lock / deployment
 // :param reactionId: The ID of the reaction to add to the issue comment (use if the lock is already claimed or if we claimed it with 'sticky')
 // :param sticky: A bool indicating whether the lock is sticky or not (should persist forever)
-// :param environment: The environment to lock (can be passed in if already known - otherwise we try and find it)
+// :param environment: The validated environment, or null for a global lock
 // :param detailsOnly: A bool indicating whether to only return the details of the lock and not alter its state
 // :param postDeployStep: A bool indicating whether this function is being called from the post-deploy step
 // :param leaveComment: A bool indicating whether to leave a comment or not (default: true)
@@ -39455,8 +39346,8 @@ async function ambiguousLockResponse({ branchName, context, environment, global,
 // status: 'details-only' - the lock details were returned, but the lock was not claimed
 async function lock(request) {
     const { context, leaveComment, mode, octokit, reactionId, ref, sticky } = request;
-    let environment = request.environment;
-    let global;
+    const environment = request.environment;
+    const global = environment === null;
     const detailsOnly = mode.type === 'details';
     const postDeployStep = mode.postDeployStep;
     debug(`lock() called with ref: ${String(ref)}`);
@@ -39468,16 +39359,6 @@ async function lock(request) {
     const globalFlag = getActionInput('global_lock_flag').trim();
     // Attempt to obtain a reason from the context for the lock - either a string or null
     const reason = findReason(context, sticky);
-    // Find the environment from the context if it was not passed in
-    if (environment === null) {
-        const envObject = findEnvironment(context);
-        environment = envObject.environment;
-        global = envObject.global;
-    }
-    else {
-        // if the environment was passed in, we can assume it is not a global lock
-        global = false;
-    }
     // construct the branch name for the lock
     const branchName = constructBranchName(environment, global);
     const claimId = constructClaimId(context, ref, sticky, environment, global);
@@ -43082,7 +42963,8 @@ async function reportLockingDisabled(request, environment) {
         environment
     };
 }
-async function showLockDetails(request, environment) {
+async function showLockDetails(request, target) {
+    const { environment } = target;
     const { context, inputs, octokit, operation, reactionId } = request;
     debug('detailsOnly lock request detected');
     const lockResponse = await lock({
@@ -43091,7 +42973,7 @@ async function showLockDetails(request, environment) {
         ref: null,
         reactionId,
         sticky: null,
-        environment: null,
+        environment: target.global === true ? null : environment,
         mode: { type: 'details', postDeployStep: false },
         leaveComment: true
     });
@@ -43183,7 +43065,8 @@ async function showLockDetails(request, environment) {
         environment
     };
 }
-async function acquireDirectLock(request, environment, progress) {
+async function acquireDirectLock(request, target, progress) {
+    const { environment } = target;
     const { context, octokit, operation, reactionId } = request;
     const pr = await octokit.rest.pulls.get({
         ...context.repo,
@@ -43198,7 +43081,7 @@ async function acquireDirectLock(request, environment, progress) {
         ref,
         reactionId,
         sticky: true,
-        environment: null,
+        environment: target.global === true ? null : environment,
         mode: { type: 'acquire', postDeployStep: false },
         leaveComment: true
     });
@@ -43242,7 +43125,7 @@ async function releaseDirectLock(request, target) {
     };
 }
 async function runDirectOperation(request) {
-    const { body, command, context, inputs, octokit, operation, reactionId } = request;
+    const { command, context, inputs, octokit, operation, reactionId } = request;
     const progress = {
         environment: null,
         ref: null
@@ -43263,9 +43146,7 @@ async function runDirectOperation(request) {
         const target = await environmentTargets({
             mode: 'lock',
             environment: request.environment,
-            body,
-            trigger: inputs.lock_trigger,
-            unlockTarget: command.unlockTarget,
+            command,
             context,
             octokit,
             reactionId
@@ -43284,10 +43165,10 @@ async function runDirectOperation(request) {
             return await reportLockingDisabled(request, target.environment);
         }
         if (command.dispatch === 'lock_info') {
-            return await showLockDetails(request, target.environment);
+            return await showLockDetails(request, target);
         }
         if (command.dispatch === 'lock') {
-            return await acquireDirectLock(request, target.environment, progress);
+            return await acquireDirectLock(request, target, progress);
         }
         return await releaseDirectLock(request, target);
     }
@@ -44847,9 +44728,9 @@ function triggerCheck(body, trigger) {
 ;// CONCATENATED MODULE: ./src/functions/issue-command.ts
 
 
-function analyzeNakedCommand(body, paramSeparator, triggers, globalFlag) {
+function analyzeNakedCommand(body, paramSeparator, triggers, globalBypass = false) {
     let normalized = body.trim();
-    if (normalized.includes(globalFlag)) {
+    if (globalBypass) {
         return { body: normalized, globalBypass: true, isNaked: false, params: '' };
     }
     for (const flag of LOCK_METADATA.lockInfoFlags) {
@@ -44914,25 +44795,47 @@ function analyzeIssueCommand(body, config) {
                 : matches.deploy || matches.noop
                     ? 'deployment'
                     : 'none';
-    // An unlock reason is free text. Only the target may select the global lock.
-    const unlockTarget = dispatch === 'unlock'
-        ? body
-            .slice(config.unlockTrigger.length)
+    let lockTarget = '';
+    if (dispatch === 'lock' ||
+        dispatch === 'lock_info' ||
+        dispatch === 'unlock') {
+        if (config.globalFlag.trim() === '') {
+            throw new Error('global_lock_flag cannot be blank');
+        }
+        const trigger = dispatch === 'unlock'
+            ? config.unlockTrigger
+            : matches.lock
+                ? config.lockTrigger
+                : config.lockInfoAlias;
+        // The trigger and free-text reason can both contain the flag.
+        lockTarget = body
+            .slice(trigger.length)
             .replace(/\s--reason(?=\s|$).*/su, '')
-            .trim()
-        : null;
+            .trim();
+        if (dispatch === 'lock_info') {
+            lockTarget = lockTarget
+                .split(/(\s+)/u)
+                .filter(word => !LOCK_METADATA.lockInfoFlags.some(flag => flag.trim() === word))
+                .join('')
+                .trim();
+        }
+        if (lockTarget === '')
+            body = trigger;
+        if (lockTarget === config.globalFlag)
+            lockTarget = null;
+    }
     return {
         dispatch,
-        unlockTarget,
+        lockTarget,
         hasLockInfoFlag,
         matches,
-        naked: analyzeNakedCommand(unlockTarget === null ? body : `${config.unlockTrigger} ${unlockTarget}`, config.paramSeparator, [
+        naked: analyzeNakedCommand(body, config.paramSeparator, [
             config.trigger,
             config.noopTrigger,
             config.lockTrigger,
             config.unlockTrigger,
             config.lockInfoAlias
-        ], config.globalFlag),
+        ], lockTarget === null),
         operation,
         outputType
     };
@@ -44990,7 +44893,6 @@ async function isDeprecated(body, octokit, context) {
 
 
 
-
 const naked_command_check_thumbsDown = '-1';
 const docs = 'https://github.com/grantbirki/branch-deploy/blob/main/docs/naked-commands.md';
 // Helper function to check if a naked command was issued
@@ -45000,11 +44902,8 @@ const docs = 'https://github.com/grantbirki/branch-deploy/blob/main/docs/naked-c
 // :returns: true if a naked command was issued, false otherwise
 async function nakedCommandCheck(body, param_separator, triggers, octokit, context, analysis) {
     debug(`before - nakedCommandCheck: body: ${body}`);
-    const globalFlag = getActionInput('global_lock_flag').trim();
-    const result = analysis ?? analyzeNakedCommand(body, param_separator, triggers, globalFlag);
+    const result = analysis ?? analyzeNakedCommand(body, param_separator, triggers);
     body = result.body;
-    // ////// checking for lock flags ////////
-    // if the body contains the globalFlag, exit right away as environments are not relevant
     if (result.globalBypass) {
         debug('global lock flag found in naked command check');
         return false;
@@ -45553,7 +45452,6 @@ async function run() {
             command.dispatch === 'lock_info' ||
             command.dispatch === 'unlock') {
             return finish(await runDirectOperation({
-                body,
                 command: { ...command, dispatch: command.dispatch },
                 context: actionContext,
                 environment: inputs.environment,
