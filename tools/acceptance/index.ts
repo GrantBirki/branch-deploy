@@ -1786,7 +1786,8 @@ const scenarios = [
     name: 'explicit lock lifecycle',
     run: () =>
       withMockGitHub('explicit lock lifecycle', async context => {
-        const command = '.lock production --reason maintenance window'
+        const reason = 'testing --dry-run with a second --reason'
+        const command = `.lock production --reason ${reason}`
         setTriggerComment(context.state, command)
 
         const result = await runMain(context)
@@ -1804,7 +1805,7 @@ const scenarios = [
         assert.equal(lock['environment'], 'production')
         assert.equal(lock['global'], false)
         assert.equal(lock['sticky'], true)
-        assert.equal(lock['reason'], 'maintenance window')
+        assert.equal(lock['reason'], reason)
         assert.equal(lock['unlock_command'], '.unlock production')
         const blobBody = routeBody(context, 'POST', apiPath('/git/blobs'))
         assert.equal(blobBody['encoding'], 'utf-8')
@@ -2014,8 +2015,16 @@ const scenarios = [
     run: () =>
       withMockGitHub('.unlock', async context => {
         seedLock(context.state, 'production', 'feature-branch', 'octocat', 1)
-        setTriggerComment(context.state, '.unlock production')
+        setTriggerComment(context.state, '/release --delete')
+        const blocked = await runMain(context, {
+          unlock_trigger: '/release --delete',
+          disable_naked_commands: 'true'
+        })
+        assertReason(context, blocked, 'naked_command_disabled')
+        assertNoLockRoutes(context)
+        assert.ok(context.state.branches.has(lockBranch('production')))
 
+        setTriggerComment(context.state, '.unlock production')
         const result = await runMain(context)
 
         assertExit(context, result, 0)

@@ -2335,6 +2335,46 @@ for (const [body, operation] of [
   })
 }
 
+for (const [body, flag] of [
+  ['.lock development', ''],
+  ['.unlock', '   '],
+  ['.wcid', '']
+] as const) {
+  test(`rejects a blank global_lock_flag before handling ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', flag)
+    setCommentBody(body)
+    await run()
+    assertCalledWith(setFailedMock, 'global_lock_flag cannot be blank')
+    assertCalledWith(saveStateMock, 'bypass', 'true')
+    assertNotCalled(lockMock)
+    assertNotCalled(unlockMock)
+  })
+}
+
+for (const [body, environment, mode] of [
+  ['.lock small --reason check all --dry-run', 'small', 'acquire'],
+  ['.wcid small', 'small', 'details'],
+  ['.lock all', null, 'acquire'],
+  ['.lock --info all', null, 'details']
+] as const) {
+  test(`only an exact global flag selects the global lock for ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', 'all')
+    setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,small')
+    setLockResult({
+      status: mode === 'acquire' ? true : null,
+      lockData: null,
+      environment,
+      global: environment === null,
+      globalFlag: 'all'
+    })
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    const request = lockMock.mock.calls[0]?.arguments[0]
+    assert.strictEqual(request?.environment, environment)
+    assert.strictEqual(request?.mode.type, mode)
+  })
+}
+
 test('successfully runs the action in lock mode with a reason', async () => {
   setValidPermissionsResult(true)
   setLockResult({
@@ -2756,6 +2796,54 @@ test('runs with the unlock trigger', async () => {
 
   assertNotCalled(validDeploymentOrderMock)
 })
+
+for (const [body, environment, target] of [
+  ['.unlock --global', 'GLOBAL_REQUEST', {type: 'global'}],
+  [
+    '.unlock development --reason checking --global',
+    'development',
+    {type: 'environment', environment: 'development'}
+  ],
+  [
+    '.unlock GLOBAL_REQUEST',
+    'GLOBAL_REQUEST',
+    {type: 'environment', environment: 'GLOBAL_REQUEST'}
+  ]
+] as const) {
+  test(`passes the validated lock target for ${body}`, async () => {
+    setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,development,GLOBAL_REQUEST')
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    assert.deepStrictEqual(
+      unlockMock.mock.calls[0]?.arguments[0].target,
+      target
+    )
+    assertOperationResult({
+      decision: 'complete',
+      reason_code: 'unlock_completed',
+      operation: 'unlock',
+      environment
+    })
+  })
+}
+
+for (const body of [
+  '.unlock unknown --reason checking --global',
+  '.unlock development --global',
+  '.unlock --globalish',
+  '.unlock --details'
+]) {
+  test(`rejects an invalid unlock target for ${body}`, async () => {
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    assertNotCalled(unlockMock)
+    assertOperationResult({
+      decision: 'stop',
+      reason_code: 'invalid_environment',
+      operation: 'unlock'
+    })
+  })
+}
 
 test('fails the action when an interactive unlock cannot delete the lock', async () => {
   setCommentBody('.unlock')

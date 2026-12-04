@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {beforeEach, mock, test} from 'node:test'
 import {COLORS} from '../../src/functions/colors.ts'
+import {analyzeIssueCommand} from '../../src/functions/issue-command.ts'
 import type {NakedCommandOctokit} from '../../src/functions/naked-command-check.ts'
 import {createIssueCommentContext} from '../test-helpers.ts'
 import {
@@ -10,20 +11,15 @@ import {
 } from '../node-test-helpers.ts'
 
 type ActionsCore = typeof import('../../src/actions-core.ts')
-type ActionIo = typeof import('../../src/action-io.ts')
 type NakedCommandModule =
   typeof import('../../src/functions/naked-command-check.ts')
 
 const debugMock = createMock<ActionsCore['debug']>()
 const warningMock = createMock<ActionsCore['warning']>()
-const getActionInputMock = createMock<ActionIo['getActionInput']>()
 
 installModuleMock(mock, new URL('../../src/actions-core.ts', import.meta.url), {
   debug: debugMock,
   warning: warningMock
-})
-installModuleMock(mock, new URL('../../src/action-io.ts', import.meta.url), {
-  getActionInput: getActionInputMock
 })
 
 const {nakedCommandCheck} =
@@ -40,8 +36,6 @@ let param_separator: Parameters<NakedCommandModule['nakedCommandCheck']>[1]
 beforeEach(() => {
   debugMock.mock.resetCalls()
   warningMock.mock.resetCalls()
-  getActionInputMock.mock.resetCalls()
-  getActionInputMock.mock.mockImplementation(() => '--global')
 
   triggers = ['.deploy', '.noop', '.lock', '.unlock', '.wcid']
   param_separator = '|'
@@ -124,13 +118,35 @@ test('checks the command and finds that it is naked (unlock)', async () => {
   )
 })
 
-test('checks the command and finds that it is NOT naked because it is global', async () => {
-  const body = '.unlock --global'
-  assert.strictEqual(
-    await nakedCommandCheck(body, param_separator, triggers, octokit, context),
-    false
-  )
-})
+for (const [body, isNaked] of [
+  ['.recall', true],
+  ['.recall all', false]
+] as const) {
+  test(`only an explicit global flag bypasses the environment check for ${body}`, async () => {
+    const command = analyzeIssueCommand(body, {
+      globalFlag: 'all',
+      helpTrigger: '.help',
+      lockInfoAlias: '.wcid',
+      lockTrigger: '.lock',
+      noopTrigger: '.noop',
+      paramSeparator: '|',
+      trigger: '.deploy',
+      unlockTrigger: '.recall'
+    })
+    assert.strictEqual(
+      await nakedCommandCheck(
+        body,
+        param_separator,
+        triggers,
+        octokit,
+        context,
+        command.naked
+      ),
+      isNaked
+    )
+    assert.strictEqual(command.lockTarget, isNaked ? '' : null)
+  })
+}
 
 test('checks the command and finds that it is naked (alias)', async () => {
   const body = '.wcid'

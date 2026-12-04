@@ -2,7 +2,7 @@ import * as core from '../actions-core.ts'
 import {dedent} from './dedent.ts'
 import {checkInput} from './check-input.ts'
 import {actionStatus} from './action-status.ts'
-import {LOCK_METADATA} from './lock-metadata.ts'
+import type {IssueCommandAnalysis} from './issue-command.ts'
 import {COLORS} from './colors.ts'
 import {parseParams} from './params.ts'
 import {getActionInput, saveActionState, setActionOutput} from '../action-io.ts'
@@ -285,81 +285,6 @@ function onDeploymentChecks(
   }
 }
 
-// Helper function to that does environment checks specific to lock/unlock commands
-// :param environment_targets_sanitized: The list of environment targets
-// :param body: The body of the comment
-// :param lock_trigger: The trigger used to initiate the lock command
-// :param unlock_trigger: The trigger used to initiate the unlock command
-// :param environment: The default environment from the Actions inputs
-// :returns: The environment target if found, false otherwise
-function onLockChecks(
-  environment_targets_sanitized: readonly string[],
-  body: string,
-  lock_trigger: string,
-  unlock_trigger: string,
-  environment: string
-): false | string {
-  // if the body contains the globalFlag, exit right away as environments are not relevant
-  const globalFlag = getActionInput('global_lock_flag').trim()
-  if (body.includes(globalFlag)) {
-    core.debug('global lock flag found in environment target check')
-    return 'GLOBAL_REQUEST'
-  }
-
-  // remove any lock flags from the body
-  LOCK_METADATA.lockInfoFlags.forEach(flag => {
-    body = body.replace(flag, '').trim()
-  })
-
-  // remove the --reason <text> from the body if it exists
-  if (body.includes('--reason')) {
-    core.debug(
-      `'--reason' found in comment body: ${body} - attempting to remove for environment checks`
-    )
-    body = legacyArrayElement(body.split('--reason')[0])
-    core.debug(`comment body after '--reason' removal: ${body}`)
-  }
-
-  // Get the lock info alias from the action inputs
-  const lockInfoAlias = getActionInput('lock_info_alias')
-
-  // if the body matches the lock trigger exactly, just use the default environment
-  if (body.trim() === lock_trigger.trim()) {
-    core.debug('using default environment for lock request')
-    return environment
-  }
-
-  // if the body matches the unlock trigger exactly, just use the default environment
-  if (body.trim() === unlock_trigger.trim()) {
-    core.debug('using default environment for unlock request')
-    return environment
-  }
-
-  // if the body matches the lock info alias exactly, just use the default environment
-  if (body.trim() === lockInfoAlias.trim()) {
-    core.debug('using default environment for lock info request')
-    return environment
-  }
-
-  // Loop through all the environment targets to see if an explicit target is being used
-  for (const target of environment_targets_sanitized) {
-    // If the body on a branch deploy contains the target
-    if (body.replace(lock_trigger, '').trim() === target) {
-      core.debug(`found environment target for lock request: ${target}`)
-      return target
-    } else if (body.replace(unlock_trigger, '').trim() === target) {
-      core.debug(`found environment target for unlock request: ${target}`)
-      return target
-    } else if (body.replace(lockInfoAlias, '').trim() === target) {
-      core.debug(`found environment target for lock info request: ${target}`)
-      return target
-    }
-  }
-
-  // If we get here, then no valid environment target was found
-  return false
-}
-
 // Helper function to find the environment URL for a given environment target (if it exists)
 // :param environment: The environment target
 // :param environment_urls: The environment URLs from the action inputs
@@ -422,16 +347,16 @@ export function findEnvironmentUrl(
 }
 
 interface EnvironmentRequestBase {
-  readonly alternateTrigger: string
-  readonly body: string
   readonly context: BranchDeployContext
   readonly environment: string
   readonly octokit: BranchDeployOctokit
   readonly reactionId: number | null
-  readonly trigger: string
 }
 
 export interface DeploymentEnvironmentRequest extends EnvironmentRequestBase {
+  readonly body: string
+  readonly trigger: string
+  readonly alternateTrigger: string
   readonly environmentUrls: string | null
   readonly mode: 'deployment'
   readonly paramSeparator: string
@@ -440,6 +365,7 @@ export interface DeploymentEnvironmentRequest extends EnvironmentRequestBase {
 
 export interface LockEnvironmentRequest extends EnvironmentRequestBase {
   readonly mode: 'lock'
+  readonly command: Pick<IssueCommandAnalysis, 'lockTarget' | 'outputType'>
 }
 
 export type EnvironmentTargetsRequest =
@@ -456,15 +382,7 @@ export async function environmentTargets(
 export async function environmentTargets(
   request: EnvironmentTargetsRequest
 ): Promise<DeploymentEnvironmentResult | LockEnvironmentResult> {
-  const {
-    alternateTrigger,
-    body,
-    context,
-    environment,
-    octokit,
-    reactionId,
-    trigger
-  } = request
+  const {context, environment, octokit, reactionId} = request
 
   // Get the environment targets from the action inputs
   const environment_targets = getActionInput('environment_targets')
@@ -479,15 +397,20 @@ export async function environmentTargets(
 
   // Lock requests and deployment requests have intentionally separate fields.
   if (request.mode === 'lock') {
-    const environmentDetected = onLockChecks(
-      environment_targets_sanitized,
-      body,
-      trigger,
-      alternateTrigger,
-      environment
-    )
-    if (environmentDetected !== false) {
-      return {environment: environmentDetected, environmentUrl: null}
+    const {lockTarget, outputType} = request.command
+    if (lockTarget === null) {
+      return {environment: 'GLOBAL_REQUEST', environmentUrl: null, global: true}
+    }
+    const kind = outputType === 'lock-info-alias' ? 'lock info' : outputType
+    if (lockTarget === '') {
+      core.debug(`using default environment for ${String(kind)} request`)
+      return {environment, environmentUrl: null}
+    }
+    if (environment_targets_sanitized.includes(lockTarget)) {
+      core.debug(
+        `found environment target for ${String(kind)} request: ${lockTarget}`
+      )
+      return {environment: lockTarget, environmentUrl: null}
     }
 
     // If we get here, then no valid environment target was found
@@ -512,9 +435,9 @@ export async function environmentTargets(
     // If lockChecks is set to false, this request is for a branch deploy to check the body for an environment target
     const environmentObj = onDeploymentChecks(
       environment_targets_sanitized,
-      body,
-      trigger,
-      alternateTrigger,
+      request.body,
+      request.trigger,
+      request.alternateTrigger,
       request.stableBranch,
       environment,
       request.paramSeparator
