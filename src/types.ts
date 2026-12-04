@@ -278,6 +278,7 @@ export interface PrecheckSuccess {
   readonly isFork: boolean
   readonly message: string
   readonly noopMode: boolean
+  readonly recheckAuthorization?: () => Promise<boolean | 'ref_changed'>
   readonly recheckCi?: () => Promise<ConfirmationCiResult>
   readonly ref: string
   readonly sha: string
@@ -356,6 +357,8 @@ export interface PrechecksGraphqlResult {
   readonly repository: {
     readonly pullRequest: {
       readonly baseRefName?: string
+      readonly headRefOid?: string
+      readonly isDraft?: boolean
       readonly commits?: {
         readonly nodes?: readonly {
           readonly commit: {

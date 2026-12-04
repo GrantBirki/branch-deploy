@@ -775,9 +775,11 @@ function routeGraphql(
       value: {data: {updateRefs: {clientMutationId: null}}}
     }
   }
+  const review = normalizedQuery.includes('BranchDeployConfirmationReview')
   if (
-    normalizedQuery.includes('commits(last:') &&
-    normalizedQuery.includes('statusCheckRollup')
+    review ||
+    (normalizedQuery.includes('commits(last:') &&
+      normalizedQuery.includes('statusCheckRollup'))
   ) {
     const number = requireNumber(variables, 'number')
     const pull = prechecksPull(state, number)
@@ -787,6 +789,15 @@ function routeGraphql(
       pull === undefined
     ) {
       throw new Error('unexpected prechecks GraphQL variables')
+    }
+    if (review) {
+      const pullRequest = {
+        baseRefName: prechecksBaseRef(pull),
+        headRefOid: pull.pullRequest.headSha,
+        isDraft: pull.pullRequest.draft,
+        reviewDecision: pull.reviewDecision
+      }
+      return {status: 200, value: {data: {repository: {pullRequest}}}}
     }
     return {
       status: 200,
