@@ -298,7 +298,7 @@ For [deploy-on-merge](docs/merge-commit-strategy.md), keep checking `continue ==
 | `checks` | `false` | `"all"` | Select all CI checks, only required checks, or a comma-separated list of check names. If GitHub returns more than 100 results, Branch Deploy must be able to [verify the full selection](docs/checks.md#required-ci-checks). |
 | `ignored_checks` | `false` | `""` | Comma-separated check names to ignore, for example `"lint,markdown-formatting"`. With more than 100 results, deployment stops if Branch Deploy [cannot verify the remaining checks separately](docs/checks.md#required-ci-checks). |
 | `skip_reviews` | `false` | `""` | A comma separated list of environment that will not use reviews/approvals as a requirement for deployment. Use this options to explicitly bypass branch protection settings for a certain environment in your repository. Default is an empty string `""` - Example: `"development,staging"` |
-| `allow_forks` | `false` | `false` | Allow branch deployments to run on repository forks. Default is `false`. Set this to `true` only when your workflow intentionally supports deployments from forked pull requests. |
+| `allow_forks` | `false` | `false` | Allow deployments and noops from another repository. PRs between branches in the same fork do not need this option. |
 | `allow_reruns` | `false` | `""` | Use the default [workflow rerun policy](#workflow-reruns-), set `false` to deny all reruns, or set `true` to opt in to reruns using the original actor's privileges. |
 | `admins` | `false` | `"false"` | A comma separated list of GitHub usernames or teams that should be considered admins by this Action. Admins can deploy pull requests without the need for branch protection approvals. Example: "monalisa,octocat,my-org/my-team" |
 | `admins_pat` | `false` | `"false"` | A GitHub personal access token with "read:org" scopes. This is only needed if you are using the "admins" option with a GitHub org team. For example: "my-org/my-team" |
@@ -340,7 +340,7 @@ For [deploy-on-merge](docs/merge-commit-strategy.md), keep checking `continue ==
 | `context` | JSON completion context for a later result-mode job in the same workflow run and attempt. Forward it unchanged from the trusted start job; its `run_attempt` also guards downstream jobs against stale partial reruns. See [result mode](docs/result-mode.md). |
 | `deployment_result` | The selected job outcome in result mode: `success`, `failure`, `cancelled`, or `skipped`. Reporting or cleanup can fail independently of this outcome. See [result mode](docs/result-mode.md). |
 | `continue` | Compatibility alias. The string "true" if the deployment should continue, otherwise empty - Use this to conditionally control if your deployment should proceed or not |
-| `fork` | The string "true" if the pull request is a fork, otherwise "false" |
+| `fork` | The string "true" when deploying a PR from a different repository, otherwise "false" |
 | `triggered` | The string "true" if the trigger was found, otherwise the string "false" |
 | `comment_body` | The comment body |
 | `issue_number` | The issue number of the pull request (or issue) that was commented on |
@@ -357,10 +357,10 @@ For [deploy-on-merge](docs/merge-commit-strategy.md), keep checking `continue ==
 | `deployment_id` | The ID of the deployment created by running this action |
 | `environment_url` | The environment URL detected and used for the deployment (sourced from the environment_urls input) |
 | `type` | The type of trigger that was detected (examples: deploy, lock, unlock, lock-info-alias, help) |
-| `fork_ref` | The true ref of the fork |
-| `fork_label` | The API label field returned for the fork |
-| `fork_checkout` | The console command presented in the GitHub UI to checkout a given fork locally |
-| `fork_full_name` | The full name of the fork in "org/repo" format |
+| `fork_ref` | The source branch of a PR from another repository |
+| `fork_label` | The PR's source label, e.g. `octocat:feature` |
+| `fork_checkout` | The local branch name and source branch for checking out the PR |
+| `fork_full_name` | The source repository in "owner/repo" format |
 | `initial_reaction_id` | The reaction id for the initial reaction on the trigger comment. This can be empty when decorative reactions are disabled or the best-effort reaction request fails. |
 | `initial_comment_id` | The comment id for the "Deployment Triggered 🚀" comment created by the action |
 | `actor_handle` | The handle of the user who triggered the action |

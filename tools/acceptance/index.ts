@@ -306,6 +306,7 @@ function setForkPullRequest(state: MockGitHubState): void {
     ...state.pullRequest,
     headLabel: 'fork-owner:fork-branch',
     headRef: 'fork-branch',
+    headRepoId: 2,
     headRepoFork: true,
     headRepoFullName: `fork-owner/${ACCEPTANCE_REPOSITORY.repo}`,
     headSha: ACCEPTANCE_SHAS.fork
@@ -343,6 +344,7 @@ function seedPrStack(
       draft: false,
       headLabel: `${state.owner}:${headRef}`,
       headRef,
+      headRepoId: 1,
       headRepoFork: false,
       headRepoFullName: `${state.owner}/${state.repo}`,
       headSha,
@@ -2906,6 +2908,26 @@ const scenarios = [
       })
   },
   {
+    name: 'cross-repository noop denied even when the source is not a fork',
+    run: () =>
+      withMockGitHub('cross-repository noop', async context => {
+        setTriggerComment(context.state, '.noop')
+        context.state.pullRequest = {
+          ...context.state.pullRequest,
+          headRepoId: 2,
+          headRepoFullName: 'parent/branch-deploy'
+        }
+
+        const result = await runMain(context)
+
+        assertExit(context, result, 1)
+        assertReason(context, result, 'prechecks_failed')
+        assertOutput(context, result, 'fork', 'true')
+        assertNoDeployment(context, result)
+        assertNoLockRoutes(context)
+      })
+  },
+  {
     name: 'fork explicit opt-in',
     run: () =>
       withMockGitHub('fork explicit opt-in', async context => {
@@ -3854,6 +3876,7 @@ const scenarios = [
                 context.state.pullRequest = {
                   ...context.state.pullRequest,
                   headLabel: `${variant.sameRepository ? context.state.owner : 'fork-owner'}:${context.state.pullRequest.headRef}`,
+                  headRepoId: variant.sameRepository ? 1 : 2,
                   headRepoFork: true,
                   headRepoFullName: headRepository,
                   merged: false
@@ -3896,7 +3919,7 @@ const scenarios = [
                   ...(variant.mode === 'omitted'
                     ? {}
                     : {enable_pr_stacks: variant.mode}),
-                  allow_forks: 'true',
+                  allow_forks: String(!variant.sameRepository),
                   deployment_confirmation: 'true',
                   deployment_confirmation_timeout: '1'
                 }
@@ -3912,16 +3935,22 @@ const scenarios = [
                   result,
                   rejected ? 'ref_changed' : 'deployment_ready'
                 )
-                assertOutput(context, result, 'fork', 'true')
-                assertOutput(context, result, 'fork_full_name', headRepository)
-                assertOutput(context, result, 'ref', ACCEPTANCE_SHAS.feature)
-                assertOutput(context, result, 'sha', ACCEPTANCE_SHAS.feature)
-                assertResultField(
+                const expectedRef = variant.sameRepository
+                  ? context.state.pullRequest.headRef
+                  : ACCEPTANCE_SHAS.feature
+                assertOutput(
                   context,
                   result,
-                  'ref',
-                  ACCEPTANCE_SHAS.feature
+                  'fork',
+                  String(!variant.sameRepository)
                 )
+                assert.equal(
+                  result.output['fork_full_name'],
+                  variant.sameRepository ? undefined : headRepository
+                )
+                assertOutput(context, result, 'ref', expectedRef)
+                assertOutput(context, result, 'sha', ACCEPTANCE_SHAS.feature)
+                assertResultField(context, result, 'ref', expectedRef)
                 assertResultField(
                   context,
                   result,
@@ -3942,7 +3971,7 @@ const scenarios = [
                   )
                 } else {
                   const deployment = requireDeployment(context)
-                  assert.equal(deployment.ref, ACCEPTANCE_SHAS.feature)
+                  assert.equal(deployment.ref, expectedRef)
                   assert.equal(deployment.sha, ACCEPTANCE_SHAS.feature)
                   assert.equal(
                     routeBody(context, 'POST', apiPath('/deployments'))[
@@ -5198,6 +5227,7 @@ const scenarios = [
             case 'cross-repository member':
               lower.pullRequest = {
                 ...lower.pullRequest,
+                headRepoId: 2,
                 headRepoFork: true,
                 headRepoFullName: 'other/branch-deploy'
               }

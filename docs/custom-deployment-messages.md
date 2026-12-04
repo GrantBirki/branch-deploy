@@ -57,7 +57,7 @@ The following variables are available:
 - `approved_reviews_count` - The number of approved reviews on the pull request at the time of deployment (Number or null)
 - `review_decision` - The review status of the pull request (String or null) - Ex: `APPROVED`, `REVIEW_REQUIRED`, `CHANGES_REQUESTED`, `null` etc.
 - `deployment_id` - The ID of the deployment (Int or null in the case of `.noop` deployments)
-- `fork` - Whether or not the repository is a fork (Boolean)
+- `fork` - Whether the PR's source and target are different repositories (Boolean)
 - `params` - The raw string of deployment parameters (String)
 - `parsed_params` - A string representation of the parsed deployment parameters (String)
 - `deployment_end_time` - The time the deployment ended - this value is not _exact_ but it is very close (String) [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) UTC format
