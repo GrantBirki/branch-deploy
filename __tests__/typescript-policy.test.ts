@@ -248,7 +248,6 @@ test('reports stale trust-boundary allowlist entries', context => {
   assert.deepStrictEqual(checkProject(root).map(formatDiagnostic), [
     '__tests__/unsafe-fixtures.ts:1:1: no-unsafe-assertion: stale trust-boundary allowance: fixture-assertion',
     'src/trust-boundaries.ts:1:1: no-unsafe-any: stale trust-boundary allowance: trust-any',
-    'src/trust-boundaries.ts:1:1: no-unsafe-assertion: stale trust-boundary allowance: trust-assertion',
-    'src/trust-boundaries.ts:1:1: strict-equality: stale trust-boundary allowance: trust-equality'
+    'src/trust-boundaries.ts:1:1: no-unsafe-assertion: stale trust-boundary allowance: trust-assertion'
   ])
 })

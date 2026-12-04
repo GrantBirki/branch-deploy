@@ -104,10 +104,6 @@ export function legacyTruthy<T>(
   return Boolean(value)
 }
 
-export function legacyLooselyTrue(value: unknown): boolean {
-  return value == true
-}
-
 export function legacyStrictTrue(value: unknown): value is true {
   return value === true
 }
@@ -238,6 +234,6 @@ export function legacyPrechecksPullData(
 
 export function legacyPrechecksPullRepository(
   value: PrechecksPullData['head']['repo']
-): {readonly fork?: boolean; readonly full_name: string} {
-  return value as {readonly fork?: boolean; readonly full_name: string}
+): {readonly full_name: string} {
+  return value as {readonly full_name: string}
 }

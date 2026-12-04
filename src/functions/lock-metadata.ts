@@ -1,3 +1,6 @@
+// The first standalone --reason starts free text, including any later flags.
+export const LOCK_REASON = /\s--reason(?=\s|$)(.*)/su
+
 export const LOCK_METADATA = {
   lockInfoFlags: [' --info', ' --i', ' -i', ' --details', ' --d', ' -d'],
   lockBranchSuffix: 'branch-deploy-lock',

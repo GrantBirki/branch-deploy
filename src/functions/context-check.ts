@@ -2,9 +2,29 @@ import * as core from '../actions-core.ts'
 import {saveActionState} from '../action-io.ts'
 import type {BranchDeployContext} from '../types.ts'
 
-// A simple function that checks the event context to make sure it is valid
-// :param context: The GitHub Actions event context
-// :returns: Boolean - true if the context is valid, false otherwise
+// Permissions are checked against the workflow actor, while commands come from the comment.
+function isCommentAuthor(context: BranchDeployContext): boolean {
+  const {comment, sender} = context.payload
+  const author =
+    typeof comment === 'object' && comment !== null && 'user' in comment
+      ? comment.user
+      : undefined
+  return (
+    typeof author === 'object' &&
+    author !== null &&
+    'id' in author &&
+    typeof author.id === 'number' &&
+    Number.isSafeInteger(author.id) &&
+    author.id > 0 &&
+    'login' in author &&
+    author.login === context.actor &&
+    typeof sender === 'object' &&
+    sender !== null &&
+    'id' in sender &&
+    sender.id === author.id
+  )
+}
+
 export function contextCheck(context: BranchDeployContext): boolean {
   const issue =
     context.eventName === 'issue_comment' ? context.payload?.issue : undefined
@@ -26,6 +46,13 @@ export function contextCheck(context: BranchDeployContext): boolean {
     return false
   }
 
-  // If the context is valid, return true
+  if (context.payload.action !== 'created' || !isCommentAuthor(context)) {
+    saveActionState('bypass', 'true')
+    core.warning(
+      'Only new pull request comments from the requesting user can run commands'
+    )
+    return false
+  }
+
   return true
 }

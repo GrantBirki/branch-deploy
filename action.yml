@@ -114,7 +114,7 @@ inputs:
     required: false
     default: ""
   allow_forks:
-    description: 'Allow branch deployments to run on repository forks. Default is "false". Set to "true" only when your workflow intentionally supports deployments from forked pull requests.'
+    description: 'Allow deployments and noops from another repository. PRs between branches in the same fork do not need this option.'
     required: false
     default: "false"
   allow_reruns:
@@ -273,15 +273,15 @@ outputs:
   type:
     description: "The type of trigger that was detected (examples: deploy, lock, unlock, lock-info-alias, help)"
   fork:
-    description: 'The string "true" if the pull request is a fork, otherwise "false"'
+    description: 'The string "true" when deploying a PR from a different repository, otherwise "false"'
   fork_ref:
-    description: 'The true ref of the fork'
+    description: 'The source branch of a PR from another repository'
   fork_label:
-    description: 'The API label field returned for the fork'
+    description: 'The source label for the PR, e.g. octocat:feature'
   fork_checkout:
-    description: 'The console command presented in the GitHub UI to checkout a given fork locally'
+    description: 'The local branch name and source branch for checking out the PR'
   fork_full_name:
-    description: 'The full name of the fork in "org/repo" format'
+    description: 'The source repository in "owner/repo" format'
   deployment_id:
     description: The ID of the deployment created by running this action
   environment_url:

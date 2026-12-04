@@ -272,9 +272,10 @@ beforeEach(testContext => {
           ref: 'test-ref',
           sha: 'abc123',
           label: 'corp:test-ref',
-          repo: {fork: false, full_name: 'corp/test'}
+          repo: {id: 1, fork: false, full_name: 'corp/test'}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -857,9 +858,9 @@ function mockNativeStack({
           ref: restHeadRef ?? selected.headRef,
           sha: selected.headSha,
           label: 'corp:' + selected.headRef,
-          repo: {fork: isFork, full_name: 'corp/test'}
+          repo: {id: isFork ? 2 : 1, fork: isFork, full_name: 'corp/test'}
         },
-        base: {ref: restBaseRef ?? selected.baseRef},
+        base: {ref: restBaseRef ?? selected.baseRef, repo: {id: 1}},
         draft: restDraft,
         stack: restStack
       },
@@ -908,9 +909,9 @@ function mockOrdinaryPrMembership(stack: unknown, draft = false): void {
           ref: 'test-ref',
           sha: 'abc123',
           label: 'corp:test-ref',
-          repo: {fork: false, full_name: 'corp/test'}
+          repo: {id: 1, fork: false, full_name: 'corp/test'}
         },
-        base: {ref: 'main'},
+        base: {ref: 'main', repo: {id: 1}},
         draft,
         ...(stack === undefined ? {} : {stack})
       },
@@ -1015,22 +1016,16 @@ for (const membership of [undefined, null]) {
   }
 }
 
-for (const [description, fullName, requiresRecheck] of [
-  ['same repository', 'corp/test', true],
-  ['same repository with different case', 'CoRp/TeSt', true],
-  ['different owner', 'other/test', false],
-  ['different repository', 'corp/other', false],
-  ['missing repository name', undefined, true],
-  ['null repository name', null, true],
-  ['empty repository name', '', true],
-  ['incomplete repository name', 'corp', true],
-  ['extra repository separator', 'corp/test/extra', true],
-  ['whitespace in repository name', 'corp /test', true],
-  ['non-string repository name', false, true]
+for (const [description, headId, fork] of [
+  ['PR in a forked repository', 1, true],
+  ['PR from a fork', 2, true],
+  ['PR from a parent repository', 2, false]
 ] as const) {
   for (const enabled of [false, true]) {
-    test(`preserves fork behavior for ${description} with stacks ${String(enabled)}`, async () => {
+    test(`uses repository IDs for a ${description} with stacks ${String(enabled)}`, async () => {
+      const crossRepository = headId !== 1
       data.inputs.enable_pr_stacks = enabled
+      data.inputs.allowForks = crossRepository
       getPullsOK.mock.mockImplementation(() =>
         Promise.resolve({
           data: {
@@ -1039,42 +1034,39 @@ for (const [description, fullName, requiresRecheck] of [
               sha: 'abc123',
               label: 'corp:test-ref',
               repo: {
-                fork: true,
-                ...(fullName === undefined
-                  ? {}
-                  : {full_name: unsafeInvalidValue<string>(fullName)})
+                id: headId,
+                fork,
+                full_name: crossRepository ? 'corp/other' : 'CoRp/TeSt'
               }
             },
-            base: {ref: 'main'}
+            base: {ref: 'main', repo: {id: 1}}
           },
           status: 200
         })
-      )
-      resolvePrStackMock.mock.mockImplementation(() =>
-        Promise.reject(new Error('Stack preview unavailable'))
-      )
-      loadPrStackRequiredChecksMock.mock.mockImplementation((_, request) =>
-        request.scope === 'ordinary'
-          ? Promise.resolve([])
-          : Promise.reject(new Error('Stack rules unavailable'))
       )
 
       assert.deepStrictEqual(await prechecks(context, octokit, data), {
         message: '✅ PR is approved and all CI checks passed',
         noopMode: false,
-        ref: 'abc123',
+        ref: crossRepository ? 'abc123' : 'test-ref',
         status: true,
         sha: 'abc123',
         baseRef: 'main',
-        isFork: true,
-        ...(enabled && requiresRecheck ? {expectNoStack: true} : {})
+        isFork: crossRepository,
+        ...(enabled && !crossRepository ? {expectNoStack: true} : {})
       })
-      assertCalledWith(setOutputMock, 'fork', 'true')
-      assertCalledWith(saveStateMock, 'fork', 'true')
-      assertCalledWith(setOutputMock, 'fork_ref', 'test-ref')
-      assertCalledWith(setOutputMock, 'fork_label', 'corp:test-ref')
-      assertCalledWith(setOutputMock, 'fork_checkout', 'corp-test-ref test-ref')
-      assertCalledWith(setOutputMock, 'fork_full_name', fullName)
+      assertCalledWith(setOutputMock, 'fork', String(crossRepository))
+      assertCalledWith(saveStateMock, 'fork', String(crossRepository))
+      if (crossRepository) {
+        assertCalledWith(setOutputMock, 'fork_ref', 'test-ref')
+        assertCalledWith(setOutputMock, 'fork_label', 'corp:test-ref')
+        assertCalledWith(
+          setOutputMock,
+          'fork_checkout',
+          'corp-test-ref test-ref'
+        )
+        assertCalledWith(setOutputMock, 'fork_full_name', 'corp/other')
+      }
       assertCalledTimes(getPullsOK, 1)
       assertCalledTimes(resolvePrStackMock, 0)
       assertCalledTimes(loadPrStackRequiredChecksMock, 1)
@@ -2129,8 +2121,8 @@ for (const base of [undefined, '']) {
       Promise.resolve({
         status: 200,
         data: {
-          head: {ref: 'test-ref', sha: 'abc123', repo: {fork: false}},
-          base: base === undefined ? {} : {ref: base}
+          head: {ref: 'test-ref', sha: 'abc123', repo: {id: 1, fork: false}},
+          base: {repo: {id: 1}, ...(base === undefined ? {} : {ref: base})}
         }
       })
     )
@@ -6311,10 +6303,12 @@ test('runs prechecks and finds that the IssueOps command is valid for a branch d
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6334,33 +6328,97 @@ test('runs prechecks and finds that the IssueOps command is valid for a branch d
   assertNotCalledWith(setOutputMock, 'non_default_target_branch_used', 'true')
 })
 
-for (const fork of [1, '1'] as const) {
-  test(`preserves loose fork detection for the malformed API value ${fork}`, async () => {
-    getPullsOK.mock.mockImplementation(() =>
-      Promise.resolve({
-        data: {
-          head: {
-            sha: 'abc123',
-            ref: 'test-ref',
-            label: 'test-repo:test-ref',
-            repo: {
-              fork: unsafeInvalidValue<boolean>(fork),
-              full_name: 'test-repo/test'
-            }
-          },
-          base: {ref: 'main'}
+function mockPullRepositories(
+  head: {id?: number; fork?: boolean} | null,
+  base: {id?: number} | null = {id: 1}
+): void {
+  getPullsOK.mock.mockImplementation(() =>
+    Promise.resolve({
+      data: {
+        head: {
+          ref: 'test-ref',
+          sha: 'abc123',
+          label: 'other:test-ref',
+          repo: head
         },
-        status: 200
-      })
-    )
-
-    assert.partialDeepStrictEqual(await prechecks(context, octokit, data), {
-      isFork: true,
-      ref: 'abc123',
-      status: true
+        base: {ref: 'main', repo: base}
+      },
+      status: 200
     })
-  })
+  )
 }
+
+for (const noop of [false, true]) {
+  test(`applies the fork restriction to a parent repository, noop ${String(noop)}`, async () => {
+    data.environmentObj.noop = noop
+    data.inputs.allowForks = false
+    mockPullRepositories({id: 2, fork: false})
+    const result = await prechecks(context, octokit, data)
+    assert.equal(result.status, false)
+    assert.match(result.message, /prevent deployments from forks/u)
+    assertCalledTimes(graphQLOK, 0)
+  })
+
+  for (const [reason, head, base] of [
+    ['missing head repository', null, {id: 1}],
+    ['missing base repository', {id: 1}, null],
+    ['missing head ID', {}, {id: 1}],
+    ['missing base ID', {id: 1}, {}],
+    ['zero', {id: 0}, {id: 1}],
+    ['negative', {id: 1}, {id: -1}],
+    ['fractional', {id: 1.5}, {id: 1}],
+    ['unsafe integer', {id: Number.MAX_SAFE_INTEGER + 1}, {id: 1}],
+    ['string', {id: unsafeInvalidValue<number>('1')}, {id: 1}]
+  ] as const) {
+    test(`stops on unverifiable PR origin (${reason}), noop ${String(noop)}`, async () => {
+      data.environmentObj.noop = noop
+      mockPullRepositories(head, base)
+      const result = await prechecks(context, octokit, data)
+      assert.equal(result.status, false)
+      assert.match(result.message, /verify the repositories/u)
+      assertCalledTimes(graphQLOK, 0)
+      assertNotCalledWith(setOutputMock, 'fork', 'false')
+    })
+  }
+}
+
+test('checks required reviews on an allowed noop from a parent repository', async () => {
+  data.inputs.skipReviews = 'production'
+  data.environmentObj.noop = true
+  mockPullRepositories({id: 2, fork: false})
+  graphQLOK.mock.mockImplementation(() =>
+    Promise.resolve(
+      stackPolicy({headSha: 'abc123', reviewDecision: 'REVIEW_REQUIRED'})
+    )
+  )
+  const result = await prechecks(context, octokit, data)
+  assert.equal(result.status, false)
+  assert.match(result.message, /All deployments from forks/u)
+})
+
+test('stops an explicit SHA deployment when the source fork was deleted', async () => {
+  data.inputs.allow_sha_deployments = true
+  data.environmentObj.sha = '82c238c277ca3df56fe9418a5913d9188eafe3bc'
+  mockPullRepositories(null)
+
+  const result = await prechecks(context, octokit, data)
+
+  assert.equal(result.status, false)
+  assert.match(result.message, /verify the repositories/u)
+  assertCalledTimes(graphQLOK, 0)
+  assertNotCalledWith(setOutputMock, 'fork', 'false')
+  assertNotCalledWith(setOutputMock, 'sha_deployment', data.environmentObj.sha)
+})
+
+test('a stable rollback does not require the PR head repository', async () => {
+  data.environmentObj.stable_branch_used = true
+  mockPullRepositories(null)
+  assert.partialDeepStrictEqual(await prechecks(context, octokit, data), {
+    status: true,
+    ref: 'main',
+    sha: 'deadbeef'
+  })
+})
 
 test('runs prechecks and finds that the PR from a fork is targeting a non-default branch and rejects the deployment', async () => {
   graphQLOK.mock.mockImplementation(() =>
@@ -6394,10 +6452,12 @@ test('runs prechecks and finds that the PR from a fork is targeting a non-defaul
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'some-other-branch'
         }
       },
@@ -6444,10 +6504,12 @@ test('runs prechecks and finds that the PR from a fork is targeting a non-defaul
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'some-other-branch'
         }
       },
@@ -6500,9 +6562,10 @@ test('runs prechecks and finds that the PR is targeting a non-default branch and
         head: {
           ref: 'test-ref',
           sha: 'abc123',
-          repo: {fork: false}
+          repo: {id: 1, fork: false}
         },
         base: {
+          repo: {id: 1},
           ref: 'not-main'
         }
       },
@@ -6548,9 +6611,10 @@ test('runs prechecks and finds that the PR is targeting a non-default branch and
         head: {
           ref: 'test-ref',
           sha: 'abcde12345',
-          repo: {fork: false}
+          repo: {id: 1, fork: false}
         },
         base: {
+          repo: {id: 1},
           ref: 'not-main'
         }
       },
@@ -6610,10 +6674,12 @@ test('runs prechecks and finds that the IssueOps command is valid for a branch d
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6662,10 +6728,12 @@ test('runs prechecks and finds that the IssueOps command is a fork and does not 
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6722,10 +6790,12 @@ test('runs prechecks and rejects a pull request from a forked repository because
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6784,10 +6854,12 @@ test('runs prechecks and rejects a pull request from a forked repository because
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6847,10 +6919,12 @@ test('runs prechecks and rejects a pull request from a forked repository because
           ref: 'test-ref',
           label: 'test-repo:test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -6909,10 +6983,12 @@ test('runs prechecks and rejects a forked pull request by default', async () => 
           sha: 'abcde12345',
           ref: 'test-ref',
           repo: {
+            id: 2,
             fork: true
           }
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -7703,9 +7779,11 @@ test('runs prechecks and finds the PR is a DRAFT PR and a noop deploy', async ()
       data: {
         head: {
           ref: 'test-ref',
-          sha: 'abc123'
+          sha: 'abc123',
+          repo: {id: 1}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         },
         draft: true
@@ -7770,9 +7848,11 @@ test('runs prechecks and finds the PR is a DRAFT PR and from an allowed environm
       data: {
         head: {
           ref: 'test-ref',
-          sha: 'abc123'
+          sha: 'abc123',
+          repo: {id: 1}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         },
         draft: true // telling the test suite that our PR is in a draft state
@@ -7804,9 +7884,9 @@ test('preserves truthy draft handling for a malformed API value', async () => {
           ref: 'test-ref',
           sha: 'abc123',
           label: 'corp:test-ref',
-          repo: {fork: false, full_name: 'corp/test'}
+          repo: {id: 1, fork: false, full_name: 'corp/test'}
         },
-        base: {ref: 'main'},
+        base: {ref: 'main', repo: {id: 1}},
         draft: unsafeInvalidValue<boolean>('false')
       },
       status: 200
@@ -8706,9 +8786,11 @@ test('runs prechecks and finds the PR is behind the stable branch (BLOCKED) and 
       data: {
         head: {
           ref: 'test-ref',
-          sha: 'abc123'
+          sha: 'abc123',
+          repo: {id: 1}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -8770,9 +8852,11 @@ test('runs prechecks and finds the PR is NOT behind the stable branch (BLOCKED) 
       data: {
         head: {
           ref: 'test-ref',
-          sha: 'abc123'
+          sha: 'abc123',
+          repo: {id: 1}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -8837,9 +8921,11 @@ test('runs prechecks and finds the PR is NOT behind the stable branch (HAS_HOOKS
       data: {
         head: {
           ref: 'test-ref',
-          sha: 'abc123'
+          sha: 'abc123',
+          repo: {id: 1}
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         }
       },
@@ -9013,11 +9099,13 @@ test('skips branch existence check when PR fork deployments are explicitly allow
           ref: 'test-ref',
           sha: 'abc123',
           repo: {
+            id: 2,
             fork: true
           },
           label: 'fork:test-ref'
         },
         base: {
+          repo: {id: 1},
           ref: 'main'
         },
         draft: false

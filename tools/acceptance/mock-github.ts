@@ -227,6 +227,7 @@ export function createMockState(): MockGitHubState {
       draft: false,
       headLabel: `${owner}:feature-branch`,
       headRef: 'feature-branch',
+      headRepoId: 1,
       headRepoFork: false,
       headRepoFullName: `${owner}/${repo}`,
       headSha: featureSha,
@@ -386,13 +387,15 @@ function pullResponse(state: MockGitHubState): unknown {
               }
             },
     base: {
-      ref: prechecksBaseRef(state)
+      ref: prechecksBaseRef(state),
+      repo: {id: 1}
     },
     head: {
       label: pr.headLabel,
       ref: pr.headRef,
       sha: pr.headSha,
       repo: {
+        id: pr.headRepoId,
         fork: pr.headRepoFork,
         full_name: pr.headRepoFullName
       }

@@ -24,6 +24,8 @@ const context = createContext({
   issue: {number: 42},
   repo: {owner: 'corp', repo: 'test'}
 })
+const baseRef = {ref: 'main', repo: {id: 1}}
+const localHead = {sha: 'expected', repo: {id: 1}}
 const request = {
   exactSha: false,
   expectedBaseRef: 'main',
@@ -57,9 +59,9 @@ test('rechecks stack membership for a same-repository PR hosted in a fork', asyn
   getPullMock.mock.mockImplementation(() =>
     Promise.resolve({
       data: {
-        base: {ref: 'main'},
-        head: {sha: 'expected'},
-        stack: {number: 7, position: 2, base: {ref: 'main'}}
+        base: baseRef,
+        head: {...localHead, repo: {id: 1, fork: true}},
+        stack: {number: 7, position: 2, base: baseRef}
       }
     })
   )
@@ -67,7 +69,6 @@ test('rechecks stack membership for a same-repository PR hosted in a fork', asyn
   assert.strictEqual(
     await selectedRefMatches(octokit, context, {
       ...request,
-      isFork: true,
       expectNoStack: true
     }),
     false
@@ -78,7 +79,7 @@ test('rechecks stack membership for a same-repository PR hosted in a fork', asyn
 
 test('re-fetches and accepts an unchanged pull request head', async () => {
   getPullMock.mock.mockImplementation(() =>
-    Promise.resolve({data: {base: {ref: 'main'}, head: {sha: 'expected'}}})
+    Promise.resolve({data: {base: baseRef, head: localHead}})
   )
 
   assert.strictEqual(await selectedRefMatches(octokit, context, request), true)
@@ -90,9 +91,26 @@ test('re-fetches and accepts an unchanged pull request head', async () => {
   })
 })
 
+for (const [reason, head] of [
+  ['an unavailable source repository', {sha: 'expected', repo: null}],
+  ['a new cross-repository source', {sha: 'expected', repo: {id: 2}}]
+] as const) {
+  test(`stops on ${reason} even when the PR SHA is unchanged`, async () => {
+    getPullMock.mock.mockImplementation(() =>
+      Promise.resolve({data: {base: baseRef, head}})
+    )
+    assert.strictEqual(
+      await selectedRefMatches(octokit, context, request),
+      false
+    )
+  })
+}
+
 test('rejects a changed pull request head', async () => {
   getPullMock.mock.mockImplementation(() =>
-    Promise.resolve({data: {base: {ref: 'main'}, head: {sha: 'changed'}}})
+    Promise.resolve({
+      data: {base: baseRef, head: {...localHead, sha: 'changed'}}
+    })
   )
 
   assert.strictEqual(await selectedRefMatches(octokit, context, request), false)
@@ -126,7 +144,7 @@ for (const [description, marker] of [
   test(`accepts unchanged ordinary PR stack metadata: ${description}`, async () => {
     getPullMock.mock.mockImplementation(() =>
       Promise.resolve({
-        data: {base: {ref: 'main'}, head: {sha: 'expected'}, ...marker}
+        data: {base: baseRef, head: localHead, ...marker}
       })
     )
 
@@ -145,7 +163,7 @@ for (const [description, marker] of [
     test(`preserves the checked fork SHA with ${description} membership and head ${headSha}`, async () => {
       getPullMock.mock.mockImplementation(() =>
         Promise.resolve({
-          data: {base: {ref: 'main'}, head: {sha: headSha}, ...marker}
+          data: {base: baseRef, head: {sha: headSha, repo: {id: 2}}, ...marker}
         })
       )
 
@@ -178,7 +196,7 @@ for (const [description, stack] of [
       async () => {
         getPullMock.mock.mockImplementation(() =>
           Promise.resolve({
-            data: {base: {ref: 'main'}, head: {sha: 'expected'}, stack}
+            data: {base: baseRef, head: localHead, stack}
           })
         )
 
@@ -217,7 +235,7 @@ for (const ordinaryRequest of [request, {...request, expectNoStack: false}]) {
   test(`ignores stack membership without an opt-in ${JSON.stringify(ordinaryRequest)}`, async () => {
     getPullMock.mock.mockImplementation(() =>
       Promise.resolve({
-        data: {base: {ref: 'main'}, head: {sha: 'expected'}, stack: {id: 7}}
+        data: {base: baseRef, head: localHead, stack: {id: 7}}
       })
     )
 

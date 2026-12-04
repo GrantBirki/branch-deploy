@@ -267,6 +267,7 @@ const stackSnapshot: PrStackSnapshot = {
   ]
 }
 let selectedSha = mock_sha
+let headRepositoryId = 1
 let liveRefSha: string | null = null
 let lateLiveRefSha: string | null = null
 let pullRefReads = 0
@@ -389,7 +390,10 @@ function setLockResult(result: Awaited<ReturnType<LockModule['lock']>>): void {
 function setPrechecksResult(
   result: Awaited<ReturnType<PrechecksModule['prechecks']>>
 ): void {
-  if (result.status) selectedSha = result.sha
+  if (result.status) {
+    selectedSha = result.sha
+    headRepositoryId = result.isFork ? 2 : 1
+  }
   prechecksMock.mock.mockImplementation(() => Promise.resolve(result))
 }
 
@@ -475,6 +479,7 @@ function assertOperationResult(expected: ExpectedOperationResult): void {
 beforeEach(() => {
   commitLogin = 'monalisa'
   selectedSha = mock_sha
+  headRepositoryId = 1
   liveRefSha = null
   lateLiveRefSha = null
   pullRefReads = 0
@@ -575,8 +580,9 @@ beforeEach(() => {
     } else if (options.url.endsWith('/pulls/{pull_number}')) {
       pullRefReads += 1
       data = {
-        base: {ref: 'main'},
+        base: {ref: 'main', repo: {id: 1}},
         head: {
+          repo: {id: headRepositoryId},
           ref: 'test-ref',
           sha:
             pullRefReads > 1 && lateLiveRefSha !== null
@@ -931,22 +937,21 @@ for (const phase of [
 ] as const) {
   for (const noop of [false, true]) {
     for (const sticky of [false, true]) {
-      test(`rejects newly added stack membership in a fork repository ${phase}, noop ${String(noop)}, sticky ${String(sticky)}`, async () => {
+      test(`stops a same-repository PR that joins a stack ${phase}, noop ${String(noop)}, sticky ${String(sticky)}`, async () => {
         setEnv('INPUT_ENABLE_PR_STACKS', 'true')
-        setEnv('INPUT_ALLOW_FORKS', 'true')
         setEnv('INPUT_DEPLOYMENT_CONFIRMATION', 'true')
         setEnv('INPUT_STICKY_LOCKS', String(sticky))
         setEnv('INPUT_STICKY_LOCKS_FOR_NOOP', String(sticky))
         setCommentBody(noop ? '.noop' : '.deploy')
         setPrechecksResult({
-          ref: mock_sha,
+          ref: 'test-ref',
           status: true,
-          message: 'Fork checks passed',
+          message: 'PR checks passed',
           recheckAuthorization: () => Promise.resolve(true),
           noopMode: noop,
           sha: mock_sha,
           baseRef: 'main',
-          isFork: true,
+          isFork: false,
           expectNoStack: true
         })
         stackOnRefRead = phase === 'after confirmation' ? 1 : 2
@@ -958,7 +963,7 @@ for (const phase of [
           operation: noop ? 'noop' : 'deploy',
           deployment_type: noop ? 'noop' : 'branch',
           environment: 'production',
-          ref: mock_sha,
+          ref: 'test-ref',
           sha: mock_sha
         })
         assert.strictEqual(pullRefReads, stackOnRefRead)
@@ -1019,8 +1024,7 @@ test('keeps the checked fork SHA when only its branch head moves', async () => {
     noopMode: false,
     sha: mock_sha,
     baseRef: 'main',
-    isFork: true,
-    expectNoStack: true
+    isFork: true
   })
   liveRefSha = 'new-commit'
 
@@ -2378,6 +2382,46 @@ for (const [body, operation] of [
   })
 }
 
+for (const [body, flag] of [
+  ['.lock development', ''],
+  ['.unlock', '   '],
+  ['.wcid', '']
+] as const) {
+  test(`rejects a blank global_lock_flag before handling ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', flag)
+    setCommentBody(body)
+    await run()
+    assertCalledWith(setFailedMock, 'global_lock_flag cannot be blank')
+    assertCalledWith(saveStateMock, 'bypass', 'true')
+    assertNotCalled(lockMock)
+    assertNotCalled(unlockMock)
+  })
+}
+
+for (const [body, environment, mode] of [
+  ['.lock small --reason check all --dry-run', 'small', 'acquire'],
+  ['.wcid small', 'small', 'details'],
+  ['.lock all', null, 'acquire'],
+  ['.lock --info all', null, 'details']
+] as const) {
+  test(`only an exact global flag selects the global lock for ${body}`, async () => {
+    setEnv('INPUT_GLOBAL_LOCK_FLAG', 'all')
+    setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,small')
+    setLockResult({
+      status: mode === 'acquire' ? true : null,
+      lockData: null,
+      environment,
+      global: environment === null,
+      globalFlag: 'all'
+    })
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    const request = lockMock.mock.calls[0]?.arguments[0]
+    assert.strictEqual(request?.environment, environment)
+    assert.strictEqual(request?.mode.type, mode)
+  })
+}
+
 test('successfully runs the action in lock mode with a reason', async () => {
   setValidPermissionsResult(true)
   setLockResult({
@@ -2799,6 +2843,54 @@ test('runs with the unlock trigger', async () => {
 
   assertNotCalled(validDeploymentOrderMock)
 })
+
+for (const [body, environment, target] of [
+  ['.unlock --global', 'GLOBAL_REQUEST', {type: 'global'}],
+  [
+    '.unlock development --reason checking --global',
+    'development',
+    {type: 'environment', environment: 'development'}
+  ],
+  [
+    '.unlock GLOBAL_REQUEST',
+    'GLOBAL_REQUEST',
+    {type: 'environment', environment: 'GLOBAL_REQUEST'}
+  ]
+] as const) {
+  test(`passes the validated lock target for ${body}`, async () => {
+    setEnv('INPUT_ENVIRONMENT_TARGETS', 'production,development,GLOBAL_REQUEST')
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    assert.deepStrictEqual(
+      unlockMock.mock.calls[0]?.arguments[0].target,
+      target
+    )
+    assertOperationResult({
+      decision: 'complete',
+      reason_code: 'unlock_completed',
+      operation: 'unlock',
+      environment
+    })
+  })
+}
+
+for (const body of [
+  '.unlock unknown --reason checking --global',
+  '.unlock development --global',
+  '.unlock --globalish',
+  '.unlock --details'
+]) {
+  test(`rejects an invalid unlock target for ${body}`, async () => {
+    setCommentBody(body)
+    assert.strictEqual(await run(), 'safe-exit')
+    assertNotCalled(unlockMock)
+    assertOperationResult({
+      decision: 'stop',
+      reason_code: 'invalid_environment',
+      operation: 'unlock'
+    })
+  })
+}
 
 test('fails the action when an interactive unlock cannot delete the lock', async () => {
   setCommentBody('.unlock')

@@ -18,12 +18,12 @@ import type {
   ActionInputs,
   BranchDeployContext,
   BranchDeployOctokit,
+  LockEnvironmentResult,
   Operation,
   OperationOutcome
 } from '../types.ts'
 
 export interface DirectOperationRequest {
-  readonly body: string
   readonly command: IssueCommandAnalysis & {
     readonly dispatch: 'lock' | 'lock_info' | 'unlock'
   }
@@ -34,6 +34,8 @@ export interface DirectOperationRequest {
   readonly operation: Operation
   readonly reactionId: number | null
 }
+
+type ValidLockTarget = Extract<LockEnvironmentResult, {environment: string}>
 
 const lockingDisabledMessage =
   '🔓 Deployment locking is disabled for this Action — lock/unlock commands have no effect.'
@@ -61,8 +63,9 @@ async function reportLockingDisabled(
 
 async function showLockDetails(
   request: DirectOperationRequest,
-  environment: string
+  target: ValidLockTarget
 ): Promise<OperationOutcome> {
+  const {environment} = target
   const {context, inputs, octokit, operation, reactionId} = request
   core.debug('detailsOnly lock request detected')
   const lockResponse = await lock({
@@ -71,7 +74,7 @@ async function showLockDetails(
     ref: null,
     reactionId,
     sticky: null,
-    environment: null,
+    environment: target.global === true ? null : environment,
     mode: {type: 'details', postDeployStep: false},
     leaveComment: true
   })
@@ -177,9 +180,10 @@ async function showLockDetails(
 
 async function acquireDirectLock(
   request: DirectOperationRequest,
-  environment: string,
+  target: ValidLockTarget,
   progress: {ref: string | null}
 ): Promise<OperationOutcome> {
+  const {environment} = target
   const {context, octokit, operation, reactionId} = request
   const pr = await octokit.rest.pulls.get({
     ...context.repo,
@@ -194,7 +198,7 @@ async function acquireDirectLock(
     ref,
     reactionId,
     sticky: true,
-    environment: null,
+    environment: target.global === true ? null : environment,
     mode: {type: 'acquire', postDeployStep: false},
     leaveComment: true
   })
@@ -217,15 +221,19 @@ async function acquireDirectLock(
 
 async function releaseDirectLock(
   request: DirectOperationRequest,
-  environment: string
+  target: ValidLockTarget
 ): Promise<OperationOutcome> {
+  const {environment} = target
   const {context, octokit, operation, reactionId} = request
   core.debug('running unlock command logic')
   const unlocked = await unlock({
     octokit,
     context,
     reactionId,
-    target: {type: 'context'},
+    target:
+      target.global === true
+        ? {type: 'global'}
+        : {type: 'environment', environment},
     mode: 'interactive'
   })
   saveActionState('bypass', 'true')
@@ -242,8 +250,7 @@ async function releaseDirectLock(
 export async function runDirectOperation(
   request: DirectOperationRequest
 ): Promise<OperationOutcome> {
-  const {body, command, context, inputs, octokit, operation, reactionId} =
-    request
+  const {command, context, inputs, octokit, operation, reactionId} = request
   const progress: {environment: string | null; ref: string | null} = {
     environment: null,
     ref: null
@@ -269,9 +276,7 @@ export async function runDirectOperation(
     const target = await environmentTargets({
       mode: 'lock',
       environment: request.environment,
-      body,
-      trigger: inputs.lock_trigger,
-      alternateTrigger: inputs.unlock_trigger,
+      command,
       context,
       octokit,
       reactionId
@@ -292,12 +297,12 @@ export async function runDirectOperation(
     }
 
     if (command.dispatch === 'lock_info') {
-      return await showLockDetails(request, target.environment)
+      return await showLockDetails(request, target)
     }
     if (command.dispatch === 'lock') {
-      return await acquireDirectLock(request, target.environment, progress)
+      return await acquireDirectLock(request, target, progress)
     }
-    return await releaseDirectLock(request, target.environment)
+    return await releaseDirectLock(request, target)
   } catch (error) {
     saveActionState('bypass', 'true')
     return {

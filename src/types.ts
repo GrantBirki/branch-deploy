@@ -169,7 +169,11 @@ export type DeploymentEnvironmentResult =
 
 export type LockEnvironmentResult =
   | {readonly environment: false; readonly environmentUrl: null}
-  | {readonly environment: string; readonly environmentUrl: null}
+  | {
+      readonly environment: string
+      readonly environmentUrl: null
+      readonly global?: true
+    }
 
 export interface LockData {
   readonly branch: string | null

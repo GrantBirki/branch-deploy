@@ -7,6 +7,7 @@ import {isOutdated} from './outdated-check.ts'
 import {stringToArray} from './string-to-array.ts'
 import {COLORS} from './colors.ts'
 import {API_HEADERS} from './api-headers.ts'
+import {isCrossRepository} from './selected-ref-check.ts'
 import {evaluatePrecheckGates} from './precheck-gates.ts'
 import {parsePrStackMembership, resolvePrStack} from './pr-stacks.ts'
 import type {PrStackSnapshot} from './pr-stacks.ts'
@@ -20,7 +21,6 @@ import {
   legacyBranchTreeSha,
   legacyDebugValue,
   legacyIgnoredChecks,
-  legacyLooselyTrue,
   legacyPrechecksCommitOid,
   legacyPrechecksPullData,
   legacyPrechecksPullRepository,
@@ -72,26 +72,22 @@ type BranchCommit = FullBranchGetResponse['data']['commit']
 
 export interface PrechecksPullResponse {
   readonly data?: {
-    readonly base?: Partial<Pick<FullPullGetResponse['data']['base'], 'ref'>>
+    readonly base?: Partial<PrechecksPullData['base']>
     readonly draft?: Exclude<FullPullGetResponse['data']['draft'], undefined>
     readonly stack?: unknown
-    readonly head?: Partial<Pick<PullHead, 'label' | 'ref' | 'sha'>> & {
-      readonly repo?: null | Partial<
-        Pick<PullHeadRepository, 'fork' | 'full_name'>
-      >
-    }
+    readonly head?: Partial<PrechecksPullData['head']>
   }
   readonly status: number
 }
 
 export interface PrechecksPullData {
-  readonly base: Pick<FullPullGetResponse['data']['base'], 'ref'>
+  readonly base: Pick<FullPullGetResponse['data']['base'], 'ref'> & {
+    readonly repo?: null | Partial<Pick<PullHeadRepository, 'id'>>
+  }
   readonly draft?: Exclude<FullPullGetResponse['data']['draft'], undefined>
   readonly stack?: unknown
   readonly head: Pick<PullHead, 'label' | 'ref' | 'sha'> & {
-    readonly repo?: null | Partial<
-      Pick<PullHeadRepository, 'fork' | 'full_name'>
-    >
+    readonly repo?: null | Partial<Pick<PullHeadRepository, 'id' | 'full_name'>>
   }
 }
 
@@ -267,7 +263,6 @@ export async function prechecks(
   let ref = prData.head.ref
   const noopMode = data.environmentObj.noop
   let forkBypass = false
-  const isFork = legacyLooselyTrue(prData.head.repo?.fork)
 
   // Make an API call to get the base branch
   // https://docs.github.com/en/rest/branches/branches?apiVersion=2022-11-28#get-a-branch
@@ -316,6 +311,16 @@ export async function prechecks(
     }
   }
 
+  const crossRepository = isCrossRepository(prData)
+  if (crossRepository === null && isNotStableBranchDeploy) {
+    return {
+      message:
+        '### ⚠️ Cannot proceed with deployment\n\nThe Action could not verify the repositories for this pull request. Retry the command once GitHub can identify both repositories.',
+      status: false
+    }
+  }
+  const isFork = crossRepository === true
+
   let stack: PrStackSnapshot | null = null
   let stackRequiredChecks: readonly PrStackRequiredCheck[] | null = null
   let expectNoStack = false
@@ -342,15 +347,7 @@ export async function prechecks(
           throw new Error('The stack changed during prechecks')
         }
       } else {
-        // A fork repository can contain same-repository PRs. Only a known
-        // cross-repository fork can skip the ordinary membership recheck.
-        const headRepository = prData.head.repo?.full_name
-        expectNoStack =
-          !isFork ||
-          typeof headRepository !== 'string' ||
-          !/^[^/\s]+\/[^/\s]+$/u.test(headRepository) ||
-          headRepository.toLowerCase() ===
-            `${context.repo.owner}/${context.repo.repo}`.toLowerCase()
+        expectNoStack = !isFork
       }
     } catch (error) {
       return stackPrecheckUnavailable(error)

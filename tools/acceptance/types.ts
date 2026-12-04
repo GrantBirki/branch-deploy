@@ -67,6 +67,7 @@ export interface MockPullRequest {
   readonly draft: boolean
   readonly headLabel: string
   readonly headRef: string
+  readonly headRepoId: number
   readonly headRepoFork: boolean
   readonly headRepoFullName: string
   readonly headSha: string

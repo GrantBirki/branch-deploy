@@ -59,7 +59,6 @@ const INVALID_FIXTURES = '__tests__/unsafe-fixtures.ts'
 const ALLOWANCES = [
   ['trust-assertion', TRUST_BOUNDARY, 'no-unsafe-assertion'],
   ['trust-any', TRUST_BOUNDARY, 'no-unsafe-any'],
-  ['trust-equality', TRUST_BOUNDARY, 'strict-equality'],
   ['fixture-assertion', INVALID_FIXTURES, 'no-unsafe-assertion']
 ] as const
 type AllowanceId = (typeof ALLOWANCES)[number][0]
@@ -486,8 +485,7 @@ function checkFiles(
       )
         add(node, 'no-var', 'var declarations are prohibited')
       if (is.binary(node) && isLooseEquality(node.operatorToken.kind)) {
-        if (path === TRUST_BOUNDARY) usedAllowances.add('trust-equality')
-        else add(node.operatorToken, 'strict-equality', 'use strict equality')
+        add(node.operatorToken, 'strict-equality', 'use strict equality')
       }
       if (
         isFunction(node) &&
