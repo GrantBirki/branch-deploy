@@ -12,6 +12,8 @@ Here is an example:
 .deploy b69ba12504020c9067abe680c1dc28191d4c9be3 to production
 ```
 
+Even with `allow_sha_deployments: true`, Branch Deploy checks the source and target repository IDs on the PR where you posted the command. If GitHub can't provide both IDs (for example, if the fork was deleted), `.deploy <sha>` stops. You can still roll back to the stable branch (e.g. `.deploy main`).
+
 ## Why is this option dangerous / unsafe?
 
 Before we start, let's first take a look at how SHA1/256 hashes are used in Git. Branches, tags, and commits, all point to a "SHA" under the hood. So think of a branch / tag as a friendly name to point to a SHA at a certain point in time.

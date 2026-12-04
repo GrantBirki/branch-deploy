@@ -6247,6 +6247,20 @@ test('checks required reviews on an allowed noop from a parent repository', asyn
   assert.match(result.message, /All deployments from forks/u)
 })
 
+test('stops an explicit SHA deployment when the source fork was deleted', async () => {
+  data.inputs.allow_sha_deployments = true
+  data.environmentObj.sha = '82c238c277ca3df56fe9418a5913d9188eafe3bc'
+  mockPullRepositories(null)
+
+  const result = await prechecks(context, octokit, data)
+
+  assert.equal(result.status, false)
+  assert.match(result.message, /verify the repositories/u)
+  assertCalledTimes(graphQLOK, 0)
+  assertNotCalledWith(setOutputMock, 'fork', 'false')
+  assertNotCalledWith(setOutputMock, 'sha_deployment', data.environmentObj.sha)
+})
+
 test('a stable rollback does not require the PR head repository', async () => {
   data.environmentObj.stable_branch_used = true
   mockPullRepositories(null)

@@ -932,21 +932,20 @@ for (const phase of [
 ] as const) {
   for (const noop of [false, true]) {
     for (const sticky of [false, true]) {
-      test(`rejects newly added stack membership in a fork repository ${phase}, noop ${String(noop)}, sticky ${String(sticky)}`, async () => {
+      test(`stops a same-repository PR that joins a stack ${phase}, noop ${String(noop)}, sticky ${String(sticky)}`, async () => {
         setEnv('INPUT_ENABLE_PR_STACKS', 'true')
-        setEnv('INPUT_ALLOW_FORKS', 'true')
         setEnv('INPUT_DEPLOYMENT_CONFIRMATION', 'true')
         setEnv('INPUT_STICKY_LOCKS', String(sticky))
         setEnv('INPUT_STICKY_LOCKS_FOR_NOOP', String(sticky))
         setCommentBody(noop ? '.noop' : '.deploy')
         setPrechecksResult({
-          ref: mock_sha,
+          ref: 'test-ref',
           status: true,
-          message: 'Fork checks passed',
+          message: 'PR checks passed',
           noopMode: noop,
           sha: mock_sha,
           baseRef: 'main',
-          isFork: true,
+          isFork: false,
           expectNoStack: true
         })
         stackOnRefRead = phase === 'after confirmation' ? 1 : 2
@@ -958,7 +957,7 @@ for (const phase of [
           operation: noop ? 'noop' : 'deploy',
           deployment_type: noop ? 'noop' : 'branch',
           environment: 'production',
-          ref: mock_sha,
+          ref: 'test-ref',
           sha: mock_sha
         })
         assert.strictEqual(pullRefReads, stackOnRefRead)
@@ -1019,8 +1018,7 @@ test('keeps the checked fork SHA when only its branch head moves', async () => {
     noopMode: false,
     sha: mock_sha,
     baseRef: 'main',
-    isFork: true,
-    expectNoStack: true
+    isFork: true
   })
   liveRefSha = 'new-commit'
 
