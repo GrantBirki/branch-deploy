@@ -11,31 +11,20 @@ import type {IssueCommentContext} from '../../src/types.ts'
 import {
   assertCalledWith,
   createMock,
-  stubEnv,
   installModuleMock
 } from '../node-test-helpers.ts'
 
 type ActionsCore = typeof import('../../src/actions-core.ts')
 type ActionStatus = typeof import('../../src/functions/action-status.ts')
 
-function readInput(name: string, trimWhitespace = true): string {
-  const value =
-    process.env[`INPUT_${name.replace(/ /gu, '_').toUpperCase()}`] ?? ''
-  return trimWhitespace ? value.trim() : value
-}
-
 const debugMock = createMock<ActionsCore['debug']>()
 const infoMock = createMock<ActionsCore['info']>()
 const warningMock = createMock<ActionsCore['warning']>()
 const setOutputMock = createMock<ActionsCore['setOutput']>()
-const getInputMock = createMock<ActionsCore['getInput']>((name, options) =>
-  readInput(name, options?.trimWhitespace !== false)
-)
 const actionStatusMock = createMock<ActionStatus['actionStatus']>()
 
 installModuleMock(mock, new URL('../../src/actions-core.ts', import.meta.url), {
   debug: debugMock,
-  getInput: getInputMock,
   info: infoMock,
   setOutput: setOutputMock,
   warning: warningMock
@@ -101,7 +90,7 @@ function interactiveRequest(
     mode: 'interactive',
     octokit,
     reactionId: 123,
-    target: {type: 'context'},
+    target: {type: 'environment', environment: 'production'},
     ...overrides
   }
 }
@@ -120,22 +109,13 @@ function silentRequest(
   }
 }
 
-beforeEach(testContext => {
-  if (!('after' in testContext)) {
-    throw new Error('expected a test context')
-  }
-
+beforeEach(() => {
   debugMock.mock.resetCalls()
   infoMock.mock.resetCalls()
   warningMock.mock.resetCalls()
   setOutputMock.mock.resetCalls()
-  getInputMock.mock.resetCalls()
   actionStatusMock.mock.resetCalls()
   actionStatusMock.mock.mockImplementation(() => Promise.resolve(undefined))
-
-  stubEnv(testContext, 'INPUT_ENVIRONMENT', 'production')
-  stubEnv(testContext, 'INPUT_UNLOCK_TRIGGER', '.unlock')
-  stubEnv(testContext, 'INPUT_GLOBAL_LOCK_FLAG', '--global')
 
   context = contextFor('.unlock')
   deleteRefMock = createMock<UnlockOctokit['rest']['git']['deleteRef']>(() =>
@@ -154,7 +134,8 @@ test('successfully releases a deployment lock with the unlock function', async (
   })
 })
 
-test('successfully releases a deployment lock with a passed environment', async () => {
+test('uses the validated environment regardless of the original comment', async () => {
+  context = contextFor('.unlock --global')
   assert.strictEqual(
     await unlock(
       interactiveRequest({
@@ -172,34 +153,15 @@ test('successfully releases a deployment lock with a passed environment', async 
 })
 
 test('successfully releases a global deployment lock', async () => {
-  context = contextFor('.unlock --global')
-  assert.strictEqual(await unlock(interactiveRequest()), true)
+  assert.strictEqual(
+    await unlock(interactiveRequest({target: {type: 'global'}})),
+    true
+  )
+  assertCalledWith(setOutputMock, 'global_lock_released', 'true')
   assertCalledWith(deleteRefMock, {
     owner: 'corp',
     repo: 'test',
     ref: 'heads/global-branch-deploy-lock',
-    headers: API_HEADERS
-  })
-})
-
-test('successfully releases a development environment deployment lock', async () => {
-  context = contextFor('.unlock development')
-  assert.strictEqual(await unlock(interactiveRequest()), true)
-  assertCalledWith(deleteRefMock, {
-    owner: 'corp',
-    repo: 'test',
-    ref: 'heads/development-branch-deploy-lock',
-    headers: API_HEADERS
-  })
-})
-
-test('ignores an unnecessary --reason flag while releasing an environment lock', async () => {
-  context = contextFor('.unlock development --reason because i said so')
-  assert.strictEqual(await unlock(interactiveRequest()), true)
-  assertCalledWith(deleteRefMock, {
-    owner: 'corp',
-    repo: 'test',
-    ref: 'heads/development-branch-deploy-lock',
     headers: API_HEADERS
   })
 })
@@ -276,7 +238,6 @@ test('reports a missing deployment lock branch in interactive mode', async () =>
 })
 
 test('reports a missing global deployment lock branch', async () => {
-  context = contextFor('.unlock --global')
   deleteRefMock.mock.mockImplementation(() =>
     Promise.reject(
       new NotFoundError(
@@ -285,7 +246,10 @@ test('reports a missing global deployment lock branch', async () => {
     )
   )
 
-  assert.strictEqual(await unlock(interactiveRequest()), true)
+  assert.strictEqual(
+    await unlock(interactiveRequest({target: {type: 'global'}})),
+    true
+  )
   assertCalledWith(actionStatusMock, {
     context,
     message: '🔓 There is currently no `global` deployment lock set',

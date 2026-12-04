@@ -2,7 +2,6 @@ import * as core from '../actions-core.ts'
 import {COLORS} from './colors.ts'
 import {dedent} from './dedent.ts'
 import {API_HEADERS} from './api-headers.ts'
-import {getActionInput} from '../action-io.ts'
 import {issueCommentContext} from '../trust-boundaries.ts'
 import type {BranchDeployContext, BranchDeployOctokit} from '../types.ts'
 import {analyzeNakedCommand} from './issue-command.ts'
@@ -39,13 +38,10 @@ export async function nakedCommandCheck(
   analysis?: NakedCommandAnalysis
 ): Promise<boolean> {
   core.debug(`before - nakedCommandCheck: body: ${body}`)
-  const globalFlag = getActionInput('global_lock_flag').trim()
   const result =
-    analysis ?? analyzeNakedCommand(body, param_separator, triggers, globalFlag)
+    analysis ?? analyzeNakedCommand(body, param_separator, triggers)
   body = result.body
 
-  // ////// checking for lock flags ////////
-  // if the body contains the globalFlag, exit right away as environments are not relevant
   if (result.globalBypass) {
     core.debug('global lock flag found in naked command check')
     return false
