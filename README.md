@@ -196,7 +196,7 @@ on:
     types: [created]
 ```
 
-It is important to note that the workflow we want to run IssueOps on is `issue_comment` and `created`. This means we will not run under any other contexts for this workflow. You can edit this as you wish but it does change how this model ultimately works. For example, `issue_comment` workflows **only** use files found on `main` to run. If you do something like `on: pull_request` you could open yourself up to issues as a user could alter a file in a PR and exfil your secrets for example. Only using `issue_comment` is the suggested workflow type
+Branch Deploy only accepts new PR comments from the user who triggered the workflow. Keep `types: [created]` so edits and deletions don't start a workflow run. GitHub loads the `issue_comment` workflow from your default branch, so a PR can't change the workflow that runs its commands.
 
 ```yaml
 # Permissions needed for reacting and adding comments for IssueOps commands

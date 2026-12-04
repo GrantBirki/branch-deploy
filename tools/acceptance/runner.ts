@@ -88,6 +88,7 @@ function issueCommentPayload(
   }
   return {
     action: 'created',
+    sender: {id: 42},
     comment: {
       body: triggerComment.body,
       created_at: '2026-01-01T00:10:00Z',
@@ -95,6 +96,7 @@ function issueCommentPayload(
       id: triggerComment.id,
       updated_at: '2026-01-01T00:10:00Z',
       user: {
+        id: 42,
         login: actor
       }
     },
